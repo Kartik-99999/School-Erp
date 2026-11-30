@@ -30,15 +30,19 @@ cd backend && PYTHONPATH=. ./venv/bin/python -m pytest
 - A `urllib3 ... NotOpenSSLWarning` line is harmless LibreSSL noise — ignore it.
 - To run one file/test: `... -m pytest tests/test_api_guards.py -k receipt`.
 
-## 2. Frontend — type-check + build
+## 2. Frontend — unit tests, type-check + build
 
 ```bash
+cd frontend && npm test                  # vitest + Testing Library (jsdom); needs Node >= 22.12
 cd frontend && npx tsc --noEmit          # fast: catches type errors (expect exit 0)
 cd frontend && npx next build            # thorough: compiles every page (slower)
 ```
 
-Run `tsc --noEmit` always; run `next build` when changes touch pages/routing or
-before a release.
+Run `npm test` and `tsc --noEmit` always; run `next build` when changes touch
+pages/routing or before a release. Don't run `tsc` and `next build` in parallel:
+the build rewrites `.next/types`, which `tsc` reads, and the race shows up as
+TS6053 "file not found" errors. Tests live in `__tests__/` folders next to the
+code (`src/**/*.test.ts[x]`); see `TESTING.md`.
 
 ## 3. Reporting
 
