@@ -156,7 +156,7 @@ export default function Landing() {
                     <div key={g.who}>
                       <h3 className="font-display text-[1.15rem] font-semibold text-warm">{g.who}</h3>
                       <p className="mt-1 text-sm text-warm-600">{g.role} role</p>
-                      <ul className="mt-5 space-y-2 text-[15.5px] text-warm-400">
+                      <ul className="mt-5 space-y-2 text-base text-warm-400">
                         {g.items.map((it) => (
                           <li key={it}>{it}</li>
                         ))}
@@ -177,7 +177,7 @@ export default function Landing() {
                   {SAFEGUARDS.map(([title, body]) => (
                     <div key={title} className="border-t border-white/10 pt-6">
                       <dt className="font-display text-[1.15rem] font-semibold text-warm">{title}</dt>
-                      <dd className="mt-2.5 max-w-[30rem] text-[15.5px] leading-[1.65] text-warm-400">{body}</dd>
+                      <dd className="mt-2.5 max-w-[30rem] text-base leading-[1.65] text-warm-400">{body}</dd>
                     </div>
                   ))}
                 </dl>
@@ -199,7 +199,7 @@ export default function Landing() {
                   <Link href="/signup" className="inline-block rounded-full bg-gold px-7 py-3.5 text-sm font-semibold text-void transition hover:bg-gold-300">
                     Start your school
                   </Link>
-                  <p className="mt-7 text-[15.5px] leading-[1.65] text-warm-400">
+                  <p className="mt-7 text-base leading-[1.65] text-warm-400">
                     Or write to{" "}
                     <a href="mailto:kartik@erpcore.tech" className="text-warm underline decoration-gold/50 underline-offset-4 transition hover:decoration-gold">
                       kartik@erpcore.tech

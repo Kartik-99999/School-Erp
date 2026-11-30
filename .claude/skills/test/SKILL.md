@@ -33,7 +33,7 @@ cd backend && PYTHONPATH=. ./venv/bin/python -m pytest
 ## 2. Frontend — unit tests, type-check + build
 
 ```bash
-cd frontend && npm test                  # vitest + Testing Library (jsdom); needs Node >= 22.12
+cd frontend && npm test                  # vitest + Testing Library (jsdom); needs Node ^22.22.2 or >= 24.15
 cd frontend && npx tsc --noEmit          # fast: catches type errors (expect exit 0)
 cd frontend && npx next build            # thorough: compiles every page (slower)
 ```

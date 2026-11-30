@@ -1,6 +1,6 @@
 "use client";
 import React, { useState } from "react";
-import { signIn } from "next-auth/react";
+import { signIn, signOut } from "next-auth/react";
 import Link from "next/link";
 import { clearTokenCache } from "@/lib/axios";
 import { parseAuthError, prettyAuthError, TWO_FACTOR_REQUIRED } from "@/lib/authError";
@@ -67,7 +67,8 @@ export default function CoreTeamForm() {
 
       if (isBaseDomain && role !== "Super Admin") {
         // A school user logging in on the base domain — bounce them to their subdomain.
-        await fetch("/api/auth/signout", { method: "POST" });
+        // signOut() sends the CSRF token NextAuth requires; a bare POST is ignored.
+        await signOut({ redirect: false });
         setError(
           subdomain
             ? `This account belongs to a school. Sign in at ${subdomain}.${BASE_DOMAIN} instead.`
@@ -85,7 +86,7 @@ export default function CoreTeamForm() {
   };
 
   const field =
-    "mt-2 block w-full rounded-lg border border-white/[0.12] bg-void-800 px-3.5 py-3 text-[15px] text-warm placeholder:text-warm-600 outline-none transition focus:border-gold/70 focus:ring-2 focus:ring-gold/20";
+    "mt-2 block w-full rounded-lg border border-white/[0.12] bg-void-800 px-3.5 py-3 text-base text-warm placeholder:text-warm-600 outline-none transition focus:border-gold/70 focus:ring-2 focus:ring-gold/20";
 
   return (
     <main className="flex min-h-screen flex-col bg-void px-6 font-body text-warm antialiased">
@@ -99,7 +100,7 @@ export default function CoreTeamForm() {
       <div className="flex flex-1 items-center justify-center pb-24 pt-8">
         <div className="w-full max-w-[24rem]">
           <h1 className="font-display text-[2rem] font-semibold leading-tight tracking-[-0.02em]">Erpcore team sign-in</h1>
-          <p className="mt-3 text-[15px] leading-[1.6] text-warm-400">
+          <p className="mt-3 text-base leading-[1.6] text-warm-400">
             School staff, parents and students sign in at their school&apos;s own address, like{" "}
             <span className="whitespace-nowrap text-warm">yourschool.{BASE_DOMAIN}</span>.
           </p>

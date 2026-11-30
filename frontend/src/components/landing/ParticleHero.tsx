@@ -77,8 +77,12 @@ function Particles() {
     return () => window.removeEventListener("pointermove", onMove);
   }, []);
 
+  // Particles can mount up to 2.5s after the Canvas (it waits for the brand font), so time the
+  // formation from this component's first frame, not from the Canvas clock's start.
+  const t0 = useRef<number | null>(null);
   useFrame((state) => {
-    const tt = state.clock.elapsedTime;
+    if (t0.current === null) t0.current = state.clock.elapsedTime;
+    const tt = state.clock.elapsedTime - t0.current;
     const arr = ref.current.geometry.attributes.position.array as Float32Array;
     const form = 2.9;
     const { width, height } = state.viewport;

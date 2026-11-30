@@ -11,7 +11,7 @@ Every change to behaviour should ship with a test that would fail if that behavi
 
 ## Frontend (Next.js)
 
-- Framework: Vitest 4 + Testing Library (React), jsdom environment. Needs Node 22.12 or newer.
+- Framework: Vitest 4 + Testing Library (React), jsdom environment. Needs Node 22.22.2+ on 22.x, or 24.15+.
 - Run: `cd frontend && npm test` (one run) or `npx vitest` (watch mode)
 - Tests live in `__tests__/` folders next to the code they cover, named `*.test.ts` / `*.test.tsx`.
   Folders starting with `_` are private in the Next.js app router, so they never become routes.

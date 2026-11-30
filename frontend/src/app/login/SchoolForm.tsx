@@ -1,6 +1,7 @@
 "use client";
 import React, { useState } from "react";
 import Link from "next/link";
+import { signOut } from "next-auth/react";
 import { parseAuthError, prettyAuthError, TWO_FACTOR_REQUIRED } from "@/lib/authError";
 import { BASE_DOMAIN, getTenantSubdomain } from "@/lib/config";
 import GridMark from "@/components/brand/GridMark";
@@ -112,7 +113,7 @@ export default function SchoolForm({ school }: { school?: SchoolInfo | null }) {
 
       if (isBaseDomain && role !== "Super Admin" && role !== "super_admin") {
         // If a school user tries to login on the base domain, tell them they must use their subdomain
-        await fetch("/api/auth/signout", { method: "POST" }); // clear the invalid session
+        await signOut({ redirect: false }); // clear the invalid session (sends the CSRF token)
         setError(
           `This account belongs to a school. Sign in at ${subdomain}.${currentHost} instead.`
         );
@@ -172,7 +173,7 @@ export default function SchoolForm({ school }: { school?: SchoolInfo | null }) {
             </p>
 
             {/* Only claim the school's name when we actually resolved it. */}
-            <p className="mt-8 hidden max-w-xs text-[15px] leading-relaxed text-warm-400 lg:block">
+            <p className="mt-8 hidden max-w-xs text-base leading-relaxed text-warm-400 lg:block">
               {school?.name
                 ? `The portal for students, parents, teachers and staff at ${school.name}.`
                 : "The portal for students, parents, teachers and staff."}
@@ -190,7 +191,7 @@ export default function SchoolForm({ school }: { school?: SchoolInfo | null }) {
       <main className="flex items-center justify-center px-6 py-12 lg:px-12">
         <div className="w-full max-w-[400px] motion-safe:animate-fade-in">
           <h2 className="font-display text-[2rem] font-semibold leading-tight tracking-[-0.02em] text-warm">Sign in</h2>
-          <p className="mt-2 text-[15px] text-warm-400">
+          <p className="mt-2 text-base text-warm-400">
             {twoFactorRequired
               ? "One more step to confirm it's you."
               : "Use the email address your school gave you."}
@@ -219,7 +220,7 @@ export default function SchoolForm({ school }: { school?: SchoolInfo | null }) {
                     type="email"
                     autoComplete="username"
                     inputMode="email"
-                    className="mt-2 w-full rounded-lg border border-white/[0.12] bg-void-800 px-3.5 py-3 text-[15px] text-warm placeholder:text-warm-600 outline-none transition focus:border-gold/70 focus:ring-2 focus:ring-gold/20"
+                    className="mt-2 w-full rounded-lg border border-white/[0.12] bg-void-800 px-3.5 py-3 text-base text-warm placeholder:text-warm-600 outline-none transition focus:border-gold/70 focus:ring-2 focus:ring-gold/20"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -243,7 +244,7 @@ export default function SchoolForm({ school }: { school?: SchoolInfo | null }) {
                     required
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
-                    className="mt-2 w-full rounded-lg border border-white/[0.12] bg-void-800 px-3.5 py-3 text-[15px] text-warm placeholder:text-warm-600 outline-none transition focus:border-gold/70 focus:ring-2 focus:ring-gold/20"
+                    className="mt-2 w-full rounded-lg border border-white/[0.12] bg-void-800 px-3.5 py-3 text-base text-warm placeholder:text-warm-600 outline-none transition focus:border-gold/70 focus:ring-2 focus:ring-gold/20"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
