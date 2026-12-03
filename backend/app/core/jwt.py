@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta
 from typing import Any, Optional, Union
 
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError as JWTError
 
 from app.core.config import settings
 
@@ -18,9 +19,9 @@ def _sign(claims: dict) -> str:
 def decode_token(token: str) -> dict:
     """Verify a JWT's signature + claims with the configured public key/algorithm.
 
-    Raises ``jose.JWTError`` on any failure — bad signature, an expired token, or a
-    disallowed algorithm. Because only ``settings.JWT_ALGORITHM`` is accepted, an
-    HS256-signed token is rejected under RS256 (blocks the alg-confusion attack)."""
+    Raises ``jwt.InvalidTokenError`` on any failure — bad signature, an expired token,
+    or a disallowed algorithm. Because only ``settings.JWT_ALGORITHM`` is accepted,
+    an HS256-signed token is rejected under RS256 (blocks the alg-confusion attack)."""
     return jwt.decode(token, settings.jwt_public_key, algorithms=[settings.JWT_ALGORITHM])
 
 

@@ -32,7 +32,7 @@ IMPLEMENTED AND VERIFIED / BLOCKED.
 | Goal | Phase | Status | Evidence |
 |---|---|---|---|
 | Phase 0 baseline | 0 | IMPLEMENTED AND VERIFIED | This file; commands in §Baseline |
-| G01 deps | 1 | NOT STARTED | |
+| G01 deps | 1 | IMPLEMENTED AND VERIFIED | Next 14.1.3→14.2.35 (build fixed, middleware CVE patched); next-auth→4.24.15; zod removed (unused); `npm audit fix`: 21→6. python-jose→PyJWT: pip-audit clean, pytest 144/144. Mobile 30→9. Dependabot added. Remaining highs documented below. |
 | G02 tenant isolation | 1 | NOT STARTED | |
 | G03 authorization audit | 1 | NOT STARTED | |
 | G04 auth/session | 1 | NOT STARTED | |
@@ -54,6 +54,27 @@ IMPLEMENTED AND VERIFIED / BLOCKED.
 | G20 privacy | 7 | NOT STARTED | |
 | G21 completeness | 7 | NOT STARTED | |
 | G22 docs | 7 | NOT STARTED | |
+
+## G01 residual advisories (documented justification, 2026-12-04)
+
+All remaining high/critical findings require a breaking Next 16 / Expo
+downgrade or live in dev-only tooling; none is exploitable in shipped code:
+
+- Frontend `next` critical (Image Optimizer DoS via `remotePatterns`):
+  NOT EXPLOITABLE — `next.config.js` sets no `images.remotePatterns`
+  (default denies remote optimization). Fix requires Next 16 major, which
+  breaks next-auth v4 + React 18; deferred with this justification.
+- Frontend `postcss` high (via Next): same Next-16-only fix; CSS pipeline
+  input is developer-controlled, not user input.
+- Frontend `eslint-config-next`/`glob` highs: dev-only lint CLI, never
+  shipped; fix requires Next 16.
+- Mobile `expo`/`@expo/cli`/`zod` highs: dev-server CLI chain, not in the
+  shipped app binary. (Audit's "downgrade to expo 52" fix is rejected —
+  wrong direction; Expo 56 is current.)
+- Mobile `image-size` high: metro bundler build-time dep, not shipped.
+
+Backend `pip-audit`: clean. CI scan automation + backend version locking
+deferred to G14 (Python runtime alignment).
 
 ## Agents & skills used
 

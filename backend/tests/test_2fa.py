@@ -81,10 +81,13 @@ def test_mfa_token_roundtrip_and_purpose():
 # --------------------------------------------------------------------------- #
 # route + auth guards (no DB)
 # --------------------------------------------------------------------------- #
-def test_2fa_routes_registered():
-    paths = {r.path for r in app.routes}
-    for p in ("/setup", "/enable", "/disable", "/verify", "/status"):
-        assert f"{API}/auth/2fa{p}" in paths
+def test_2fa_routes_registered(client):
+    # Proven over HTTP (not app.routes introspection — modern FastAPI keeps
+    # included routers lazy until request time). Control first: unknown paths 404.
+    assert client.get(f"{API}/auth/2fa/no-such-route").status_code == 404
+    assert client.get(f"{API}/auth/2fa/status").status_code != 404
+    for p in ("/setup", "/enable", "/disable", "/verify"):
+        assert client.post(f"{API}/auth/2fa{p}", json={}).status_code != 404
 
 
 def test_2fa_management_endpoints_require_auth(client):

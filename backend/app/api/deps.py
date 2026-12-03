@@ -3,12 +3,11 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.jwt import decode_token
+from app.core.jwt import JWTError, decode_token
 from app.db.session import get_db
 from app.models.users import User
 
