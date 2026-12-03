@@ -158,6 +158,7 @@ async def assign_student_to_room(
 async def get_allocations(
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
     query = (
         select(HostelAllocation, Student, HostelRoom, HostelBuilding)
@@ -166,6 +167,13 @@ async def get_allocations(
         .join(HostelBuilding, HostelBuilding.id == HostelRoom.building_id)
         .filter(HostelAllocation.school_id == UUID(school_id), HostelAllocation.status == "Active")
     )
+
+    own_ids = await deps.resolve_own_student_ids(db, token_data)
+    if own_ids is not None:
+        # Student/Parent: own (or children's) room allocations only.
+        if not own_ids:
+            return APIResponse(success=True, data=[])
+        query = query.filter(HostelAllocation.student_id.in_(own_ids))
 
     results = await db.execute(query)
 

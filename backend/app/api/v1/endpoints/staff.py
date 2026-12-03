@@ -25,6 +25,30 @@ router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
+# Staff directory reads are staff-only (bank/phone/address/DOB must never reach
+# student/parent portals). Teachers get a trimmed directory (names + role info);
+# admins/accountants (payroll) see full records.
+STAFF_READ_ROLES = ["School Admin", "Super Admin", "Teacher", "Accountant"]
+_TEACHER_HIDDEN = (
+    "dob",
+    "phone",
+    "address",
+    "bank_account_no",
+    "bank_ifsc",
+    "bank_name",
+)
+
+
+def _directory_view(staff, role: str):
+    if role != "Teacher":
+        return staff
+    trimmed = []
+    for s in staff if isinstance(staff, list) else [staff]:
+        resp = StaffResponse.model_validate(s)
+        trimmed.append(resp.model_copy(update={f: None for f in _TEACHER_HIDDEN}))
+    return trimmed if isinstance(staff, list) else trimmed[0]
+
+
 import io
 from datetime import datetime
 
@@ -88,10 +112,15 @@ async def bulk_import_staff(
     )
 
 
-@router.get("/", response_model=APIResponse[List[StaffResponse]])
+@router.get(
+    "/",
+    response_model=APIResponse[List[StaffResponse]],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
 async def read_staff(
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
     department: Optional[str] = None,
     role: Optional[str] = None,
     skip: int = 0,
@@ -113,7 +142,7 @@ async def read_staff(
     query = query.offset(skip).limit(limit)
     result = await db.execute(query)
     staff = result.scalars().all()
-    return APIResponse(success=True, data=staff)
+    return APIResponse(success=True, data=_directory_view(staff, token_data.role))
 
 
 @router.post(
@@ -144,16 +173,21 @@ async def create_staff(
         raise HTTPException(status_code=400, detail="Could not create the staff member.")
 
 
-@router.get("/{id}", response_model=APIResponse[StaffResponse])
+@router.get(
+    "/{id}",
+    response_model=APIResponse[StaffResponse],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
 async def get_staff_profile(
     id: UUID,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     staff = await crud_staff.get(db, id=id, school_id=school_id)
     if not staff:
         raise HTTPException(status_code=404, detail="Staff not found")
-    return APIResponse(success=True, data=staff)
+    return APIResponse(success=True, data=_directory_view(staff, token_data.role))
 
 
 @router.post(
@@ -206,7 +240,11 @@ async def mark_bulk_attendance(
     )
 
 
-@router.get("/attendance/daily", response_model=APIResponse[List[AttendanceStaffResponse]])
+@router.get(
+    "/attendance/daily",
+    response_model=APIResponse[List[AttendanceStaffResponse]],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
 async def get_daily_attendance(
     date: date,
     db: AsyncSession = Depends(deps.set_tenant_context),

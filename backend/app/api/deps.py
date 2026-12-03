@@ -109,6 +109,34 @@ def require_roles(allowed_roles: list[str]):
     return role_checker
 
 
+STAFF_ROLES = ("School Admin", "Super Admin", "Teacher", "Accountant")
+
+
+async def resolve_own_student_ids(db: AsyncSession, token_data: TokenData) -> Optional[set]:
+    """Object-level scope for list endpoints: a Student resolves to their own
+    student id, a Parent to their children's ids; staff roles return None
+    (no extra filter — tenant-bounded staff access). Central so every list
+    applies identical Student/Parent scoping."""
+    from app.models.students import Parent, Student
+
+    if token_data.role == "Student":
+        res = await db.execute(
+            select(Student.id).filter(Student.user_id == UUID(token_data.user_id))
+        )
+        return set(res.scalars().all())
+    if token_data.role == "Parent":
+        parent = (
+            (await db.execute(select(Parent).filter(Parent.user_id == UUID(token_data.user_id))))
+            .scalars()
+            .first()
+        )
+        if not parent:
+            return set()
+        res = await db.execute(select(Student.id).filter(Student.parent_id == parent.id))
+        return set(res.scalars().all())
+    return None
+
+
 async def apply_tenant_context(db: AsyncSession, school_id) -> AsyncSession:
     """Activate a tenant's RLS context on the DB session from a SERVER-DERIVED
     school id (verified JWT claim, newly inserted school, or HMAC-verified

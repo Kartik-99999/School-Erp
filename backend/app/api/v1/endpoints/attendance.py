@@ -172,7 +172,11 @@ async def notify_parent_absent(db: AsyncSession, school: School, student_id: UUI
         send_whatsapp_if_enabled(school, phone, msg)
 
 
-@router.get("/students/daily", response_model=APIResponse[List[AttendanceStudentResponse]])
+@router.get(
+    "/students/daily",
+    response_model=APIResponse[List[AttendanceStudentResponse]],
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin", "Teacher"]))],
+)
 async def get_daily_student_attendance(
     class_id: UUID,
     section_id: UUID,
@@ -195,7 +199,11 @@ async def get_daily_student_attendance(
     return APIResponse(success=True, data=records)
 
 
-@router.get("/students/threshold", response_model=APIResponse[List[AttendanceThresholdAlert]])
+@router.get(
+    "/students/threshold",
+    response_model=APIResponse[List[AttendanceThresholdAlert]],
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin", "Teacher"]))],
+)
 async def get_attendance_threshold(
     class_id: Optional[UUID] = None,
     threshold: float = 75.0,
@@ -240,7 +248,10 @@ async def get_attendance_threshold(
     return APIResponse(success=True, data=alerts)
 
 
-@router.get("/students/register/pdf")
+@router.get(
+    "/students/register/pdf",
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin", "Teacher"]))],
+)
 async def generate_monthly_register(
     class_id: UUID,
     section_id: UUID,

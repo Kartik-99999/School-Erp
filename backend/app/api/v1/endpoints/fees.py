@@ -62,24 +62,8 @@ logger = logging.getLogger(__name__)
 
 async def _resolve_payable_student_ids(db: AsyncSession, token_data: deps.TokenData) -> set:
     """Student/Parent may only pay their own (or their child's) dues."""
-    if token_data.role == "Student":
-        res = await db.execute(
-            select(Student.id).filter(Student.user_id == UUID(token_data.user_id))
-        )
-        return set(res.scalars().all())
-    if token_data.role == "Parent":
-        from app.models.students import Parent
-
-        parent = (
-            (await db.execute(select(Parent).filter(Parent.user_id == UUID(token_data.user_id))))
-            .scalars()
-            .first()
-        )
-        if not parent:
-            return set()
-        res = await db.execute(select(Student.id).filter(Student.parent_id == parent.id))
-        return set(res.scalars().all())
-    return set()
+    own = await deps.resolve_own_student_ids(db, token_data)
+    return own if own is not None else set()
 
 
 # --- FEE TYPES / HEADS ---
@@ -390,22 +374,9 @@ async def get_dues(
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
+    # Finance/admin only (see the require_roles gate above): Student/Parent use
+    # the scoped /student-portal/fees surface instead.
     query = select(FeeSchedule).filter(FeeSchedule.school_id == UUID(school_id))
-
-    if token_data.role == "Parent":
-        from app.models.students import Parent, Student
-
-        parent_res = await db.execute(
-            select(Parent).filter(Parent.user_id == UUID(token_data.user_id))
-        )
-        parent = parent_res.scalars().first()
-        if not parent:
-            return APIResponse(success=True, data=[])
-        children_res = await db.execute(select(Student.id).filter(Student.parent_id == parent.id))
-        child_ids = [c for c in children_res.scalars().all()]
-        if not child_ids:
-            return APIResponse(success=True, data=[])
-        query = query.filter(FeeSchedule.student_id.in_(child_ids))
     if student_id:
         query = query.filter(FeeSchedule.student_id == student_id)
     if class_id:
@@ -791,22 +762,9 @@ async def get_receipts(
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
+    # Finance/admin only (see the require_roles gate above): Student/Parent use
+    # /student-portal/fees + /fees/receipts/{id}/html instead.
     query = select(FeeReceipt).filter(FeeReceipt.school_id == UUID(school_id))
-
-    if token_data.role == "Parent":
-        from app.models.students import Parent, Student
-
-        parent_res = await db.execute(
-            select(Parent).filter(Parent.user_id == UUID(token_data.user_id))
-        )
-        parent = parent_res.scalars().first()
-        if not parent:
-            return APIResponse(success=True, data=[])
-        children_res = await db.execute(select(Student.id).filter(Student.parent_id == parent.id))
-        child_ids = [c for c in children_res.scalars().all()]
-        if not child_ids:
-            return APIResponse(success=True, data=[])
-        query = query.filter(FeeReceipt.student_id.in_(child_ids))
     if student_id:
         query = query.filter(FeeReceipt.student_id == student_id)
     query = query.order_by(FeeReceipt.created_at.desc())

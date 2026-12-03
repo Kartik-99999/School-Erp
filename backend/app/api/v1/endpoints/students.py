@@ -95,6 +95,9 @@ async def read_students(
         if not parent:
             return APIResponse(success=True, data=[])  # No children linked
         query = query.filter(Student.parent_id == parent.id)
+    elif token_data.role == "Student":
+        # A student may only list themselves — never enumerate peers.
+        query = query.filter(Student.user_id == UUID(token_data.user_id))
 
     if class_id:
         query = query.filter(Student.current_class_id == class_id)
@@ -144,6 +147,9 @@ async def read_students_paged(
                 success=True, data=StudentPage(items=[], total=0, skip=skip, limit=limit)
             )
         filters.append(Student.parent_id == parent.id)
+    elif token_data.role == "Student":
+        # A student may only list themselves — never enumerate peers.
+        filters.append(Student.user_id == UUID(token_data.user_id))
 
     if class_id:
         filters.append(Student.current_class_id == class_id)

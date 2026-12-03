@@ -358,15 +358,20 @@ async def house_members(
     id: UUID,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
-    rows = (
-        await db.execute(
-            select(HouseMembership, Student)
-            .join(Student, Student.id == HouseMembership.student_id)
-            .filter(HouseMembership.house_id == id, HouseMembership.school_id == UUID(school_id))
-            .order_by(Student.first_name)
-        )
-    ).all()
+    q = (
+        select(HouseMembership, Student)
+        .join(Student, Student.id == HouseMembership.student_id)
+        .filter(HouseMembership.house_id == id, HouseMembership.school_id == UUID(school_id))
+    )
+    own_ids = await deps.resolve_own_student_ids(db, token_data)
+    if own_ids is not None:
+        # Student/Parent: only themselves/their children — never the full roster.
+        if not own_ids:
+            return APIResponse(success=True, data=[])
+        q = q.filter(HouseMembership.student_id.in_(own_ids))
+    rows = (await db.execute(q.order_by(Student.first_name))).all()
     return APIResponse(success=True, data=[_member(m.id, s) for m, s in rows])
 
 
@@ -525,15 +530,20 @@ async def club_members(
     id: UUID,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
-    rows = (
-        await db.execute(
-            select(ClubMembership, Student)
-            .join(Student, Student.id == ClubMembership.student_id)
-            .filter(ClubMembership.club_id == id, ClubMembership.school_id == UUID(school_id))
-            .order_by(Student.first_name)
-        )
-    ).all()
+    q = (
+        select(ClubMembership, Student)
+        .join(Student, Student.id == ClubMembership.student_id)
+        .filter(ClubMembership.club_id == id, ClubMembership.school_id == UUID(school_id))
+    )
+    own_ids = await deps.resolve_own_student_ids(db, token_data)
+    if own_ids is not None:
+        # Student/Parent: only themselves/their children — never the full roster.
+        if not own_ids:
+            return APIResponse(success=True, data=[])
+        q = q.filter(ClubMembership.student_id.in_(own_ids))
+    rows = (await db.execute(q.order_by(Student.first_name))).all()
     return APIResponse(success=True, data=[_member(m.id, s, m.role) for m, s in rows])
 
 
@@ -707,15 +717,20 @@ async def sport_members(
     id: UUID,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
-    rows = (
-        await db.execute(
-            select(SportMembership, Student)
-            .join(Student, Student.id == SportMembership.student_id)
-            .filter(SportMembership.sport_id == id, SportMembership.school_id == UUID(school_id))
-            .order_by(Student.first_name)
-        )
-    ).all()
+    q = (
+        select(SportMembership, Student)
+        .join(Student, Student.id == SportMembership.student_id)
+        .filter(SportMembership.sport_id == id, SportMembership.school_id == UUID(school_id))
+    )
+    own_ids = await deps.resolve_own_student_ids(db, token_data)
+    if own_ids is not None:
+        # Student/Parent: only themselves/their children — never the full roster.
+        if not own_ids:
+            return APIResponse(success=True, data=[])
+        q = q.filter(SportMembership.student_id.in_(own_ids))
+    rows = (await db.execute(q.order_by(Student.first_name))).all()
     return APIResponse(
         success=True,
         data=[

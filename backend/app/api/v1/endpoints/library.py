@@ -154,6 +154,7 @@ async def get_issues(
     student_id: Optional[UUID] = None,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
     query = (
         select(LibraryIssue, LibraryBook, Student, Staff)
@@ -162,6 +163,13 @@ async def get_issues(
         .outerjoin(Staff, Staff.id == LibraryIssue.staff_id)
         .filter(LibraryIssue.school_id == UUID(school_id))
     )
+
+    own_ids = await deps.resolve_own_student_ids(db, token_data)
+    if own_ids is not None:
+        # Student/Parent: own (or children's) loans only — never peers'.
+        if not own_ids:
+            return APIResponse(success=True, data=[])
+        query = query.filter(LibraryIssue.student_id.in_(own_ids))
 
     if status:
         if status == "Overdue":

@@ -100,10 +100,17 @@ async def get_notices(
     category: Optional[str] = None,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
+    # Audience is derived from the caller's ROLE (like polls/galleries) — the
+    # optional `target` param can only narrow within it, never widen it (a
+    # student passing target=Staff must not read staff-only notices).
+    tags = _audience_tags(token_data.role)
     query = select(Notice).filter(Notice.school_id == UUID(school_id))
+    if tags is not None:
+        query = query.filter(func.coalesce(Notice.target_audience, "All").in_(tags))
     if target:
-        query = query.filter(Notice.target_audience.in_(["All", target]))
+        query = query.filter(Notice.target_audience == target)
     if category:
         query = query.filter(Notice.category == category)
     query = query.order_by(Notice.is_pinned.desc(), Notice.created_at.desc())
@@ -290,8 +297,13 @@ async def get_events(
     year: Optional[int] = None,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
+    # Audience comes from the caller's role (like polls/notices/galleries).
+    tags = _audience_tags(token_data.role)
     query = select(Event).filter(Event.school_id == UUID(school_id))
+    if tags is not None:
+        query = query.filter(func.coalesce(Event.target_audience, "All").in_(tags))
     # Month/year filter for the UI calendar view
     if month and year:
         query = query.filter(
@@ -309,6 +321,14 @@ def _audience_for(role: str) -> str:
     return {"Student": "Students", "Parent": "Parents", "Teacher": "Staff"}.get(role, "All")
 
 
+def _audience_tags(role: str):
+    """Audience tags a role may read: staff (admins + accountant) see every
+    audience (they manage all of them); portals see 'All' plus their own."""
+    if role in ("School Admin", "Super Admin", "Accountant"):
+        return None  # no audience restriction
+    return ["All", _audience_for(role)]
+
+
 @router.get("/polls", response_model=APIResponse[List[PollResponse]])
 async def get_polls(
     db: AsyncSession = Depends(deps.set_tenant_context),
@@ -317,23 +337,15 @@ async def get_polls(
 ):
     """Active polls visible to the caller (audience 'All' or their role's audience), with
     per-option vote counts and the option the caller chose (if any)."""
-    aud = _audience_for(token_data.role)
-    polls = (
-        (
-            await db.execute(
-                select(Poll)
-                .filter(
-                    Poll.school_id == UUID(school_id),
-                    Poll.is_active == True,  # noqa: E712
-                    Poll.is_deleted == False,  # noqa: E712
-                    Poll.target_audience.in_(["All", aud]),
-                )
-                .order_by(Poll.created_at.desc())
-            )
-        )
-        .scalars()
-        .all()
+    tags = _audience_tags(token_data.role)
+    poll_q = select(Poll).filter(
+        Poll.school_id == UUID(school_id),
+        Poll.is_active == True,  # noqa: E712
+        Poll.is_deleted == False,  # noqa: E712
     )
+    if tags is not None:
+        poll_q = poll_q.filter(Poll.target_audience.in_(tags))
+    polls = (await db.execute(poll_q.order_by(Poll.created_at.desc()))).scalars().all()
     if not polls:
         return APIResponse(success=True, data=[])
     poll_ids = [p.id for p in polls]
@@ -409,7 +421,8 @@ async def vote_poll(
     )
     if not poll or poll.is_deleted or not poll.is_active:
         raise HTTPException(status_code=404, detail="Poll not found or closed.")
-    if poll.target_audience not in ("All", _audience_for(token_data.role)):
+    vote_tags = _audience_tags(token_data.role)
+    if vote_tags is not None and poll.target_audience not in vote_tags:
         raise HTTPException(status_code=403, detail="This poll isn't open to you.")
     option = (
         (
@@ -458,23 +471,15 @@ async def get_galleries(
 ):
     """Published galleries visible to the caller, with photo counts + a cover (the gallery
     cover_url or its first photo)."""
-    aud = _audience_for(token_data.role)
-    gals = (
-        (
-            await db.execute(
-                select(Gallery)
-                .filter(
-                    Gallery.school_id == UUID(school_id),
-                    Gallery.is_published == True,  # noqa: E712
-                    Gallery.is_deleted == False,  # noqa: E712
-                    Gallery.target_audience.in_(["All", aud]),
-                )
-                .order_by(Gallery.created_at.desc())
-            )
-        )
-        .scalars()
-        .all()
+    tags = _audience_tags(token_data.role)
+    gal_q = select(Gallery).filter(
+        Gallery.school_id == UUID(school_id),
+        Gallery.is_published == True,  # noqa: E712
+        Gallery.is_deleted == False,  # noqa: E712
     )
+    if tags is not None:
+        gal_q = gal_q.filter(Gallery.target_audience.in_(tags))
+    gals = (await db.execute(gal_q.order_by(Gallery.created_at.desc()))).scalars().all()
     if not gals:
         return APIResponse(success=True, data=[])
     gids = [g.id for g in gals]
@@ -522,7 +527,7 @@ async def get_gallery(
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
-    aud = _audience_for(token_data.role)
+    tags = _audience_tags(token_data.role)
     g = (
         (
             await db.execute(
@@ -534,7 +539,12 @@ async def get_gallery(
         .scalars()
         .first()
     )
-    if not g or g.is_deleted or not g.is_published or g.target_audience not in ("All", aud):
+    if (
+        not g
+        or g.is_deleted
+        or not g.is_published
+        or (tags is not None and g.target_audience not in tags)
+    ):
         raise HTTPException(status_code=404, detail="Gallery not found.")
     photos = (
         (
