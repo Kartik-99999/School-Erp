@@ -201,6 +201,7 @@ def _mock_rzp(
         return_value={"status": payment_status, "amount": payment_amount}
     )
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
     return client
 
 
@@ -534,6 +535,7 @@ async def test_initiate_failure_marks_intent_failed(pay, ac, owner_session, monk
     client = MagicMock()
     client.order.create = MagicMock(side_effect=Exception("gateway down"))
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
     r = await ac.post(
         f"{API}/fees/payments/online/initiate",
         headers=h,
@@ -563,6 +565,7 @@ async def test_verify_signature_mismatch_and_refund_unknown(pay, ac, owner_sessi
     client = MagicMock()
     client.utility.verify_payment_signature = MagicMock(side_effect=Exception("bad"))
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
     h = await _login(ac, pay["s1"])
     r = await ac.post(
         f"{API}/fees/payments/online/verify",
@@ -714,6 +717,7 @@ async def test_reconcile_handles_broken_and_orphan_intents(pay, ac, owner_sessio
     client.order.create = MagicMock(return_value={"id": "order_9", "status": "created"})
     client.order.fetch = MagicMock(side_effect=Exception("gateway timeout"))
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
     r = await ac.post(
         f"{API}/fees/payments/online/initiate",
         headers=h,
@@ -821,6 +825,7 @@ async def test_reconcile_failure_leaves_no_phantom_receipt(pay, ac, owner_sessio
     client.order.payments = MagicMock(return_value={"items": [{"id": pid, "status": "captured"}]})
     client.payment.fetch = MagicMock(return_value={"status": "captured", "amount": 19999})
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
     r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
     assert r.status_code == 200, r.text
     assert len(r.json()["data"]["errors"]) == 1

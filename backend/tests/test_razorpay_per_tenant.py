@@ -176,6 +176,7 @@ def _mock_client(
         return_value={"status": payment_status, "amount": payment_amount}
     )
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda key_id, key_secret: client)
+    monkeypatch.setattr("app.services.payments.get_client", lambda key_id, key_secret: client)
     return client
 
 
