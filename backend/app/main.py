@@ -1,15 +1,18 @@
 import asyncio
 import logging
+import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import settings
 from app.core.limiter import limiter
+from app.crud.crud_audit import request_id_var
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +53,25 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+
+class RequestIDMiddleware(BaseHTTPMiddleware):
+    """Stamp every request with a correlation id (honor an incoming
+    X-Request-ID, else mint one), expose it to audit writes via a contextvar,
+    and echo it back on the response for log correlation."""
+
+    async def dispatch(self, request: Request, call_next):
+        rid = (request.headers.get("x-request-id") or "").strip()[:64] or uuid.uuid4().hex
+        token = request_id_var.set(rid)
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
+        response.headers["X-Request-ID"] = rid
+        return response
+
+
+app.add_middleware(RequestIDMiddleware)
 
 # Set up CORS. Exact base origins plus a regex that also allows tenant
 # subdomains (e.g. dcmc.localhost:3001) — without it, client-side calls from a

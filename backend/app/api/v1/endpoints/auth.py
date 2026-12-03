@@ -192,6 +192,7 @@ router = APIRouter()
 @router.post("/reset-password")
 async def reset_password(
     req: PasswordResetRequest,
+    request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context_or_bypass),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
@@ -216,6 +217,17 @@ async def reset_password(
     _bump_token_version(target_user)
     db.add(target_user)
     await _revoke_user_refresh_tokens(db, target_user.id)
+    await record_audit(
+        db,
+        action="auth.password_admin_reset",
+        school_id=target_user.school_id,
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="User",
+        entity_id=target_user.id,
+        summary=f"Password administratively reset for {target_user.email}",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
 
     return {"success": True, "message": "Password updated successfully"}
@@ -256,6 +268,18 @@ async def change_password(
     _bump_token_version(user)
     db.add(user)
     await _revoke_user_refresh_tokens(db, user.id)
+    await record_audit(
+        db,
+        action="auth.password_changed",
+        school_id=user.school_id,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_role=token_data.role,
+        entity_type="User",
+        entity_id=user.id,
+        summary=f"Password changed for {user.email}",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     return {"success": True, "message": "Password changed successfully."}
 

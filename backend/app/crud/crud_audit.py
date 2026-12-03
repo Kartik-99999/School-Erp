@@ -1,9 +1,14 @@
 import hashlib
+from contextvars import ContextVar
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.audit import AuditLog
+
+# Current HTTP request's correlation id, set by RequestIDMiddleware (main.py).
+# record_audit stamps it automatically so call sites don't thread it through.
+request_id_var: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
 
 
 def _content_hash(school_id, actor_user_id, action, entity_type, entity_id, summary) -> str:
@@ -26,12 +31,14 @@ async def record_audit(
     entity_id=None,
     summary: Optional[str] = None,
     ip_address: Optional[str] = None,
+    request_id: Optional[str] = None,
 ) -> AuditLog:
     """Append an audit entry to the caller's transaction. Best-effort: the write
     runs inside a SAVEPOINT and any failure (e.g. the audit table not yet
     created) is swallowed and rolled back to that savepoint, so auditing can
     never poison or break the business operation it accompanies.
-    Stores a sha256 of the canonical content for tamper-evidence."""
+    Stores a sha256 of the canonical content for tamper-evidence, plus the
+    request correlation id (from the middleware, unless overridden)."""
     entry = AuditLog(
         school_id=school_id,
         actor_user_id=actor_user_id,
@@ -42,6 +49,7 @@ async def record_audit(
         entity_id=entity_id,
         summary=summary,
         ip_address=ip_address,
+        request_id=request_id if request_id is not None else request_id_var.get(),
         content_hash=_content_hash(
             school_id, actor_user_id, action, entity_type, entity_id, summary
         ),

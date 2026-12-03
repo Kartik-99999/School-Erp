@@ -13,6 +13,7 @@ from sqlalchemy.future import select
 
 from app.api import deps
 from app.core.limiter import limiter
+from app.crud.crud_audit import record_audit
 from app.crud.crud_student import crud_student
 from app.models.school import School
 from app.models.setup import AcademicYear, ClassModel, Section
@@ -209,14 +210,28 @@ async def read_students_paged(
 )
 async def create_student(
     *,
+    request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
     student_in: StudentCreate,
 ) -> Any:
     try:
         student = await crud_student.create_with_parent_and_user(
             db=db, obj_in=student_in, school_id=school_id
         )
+        await record_audit(
+            db,
+            action="student.created",
+            school_id=UUID(school_id),
+            actor_user_id=UUID(token_data.user_id),
+            actor_role=token_data.role,
+            entity_type="Student",
+            entity_id=student.id,
+            summary=f"Student {student.admission_number} admitted",
+            ip_address=request.client.host if request.client else None,
+        )
+        await db.commit()
         return APIResponse(
             success=True,
             data=student,
@@ -306,8 +321,10 @@ async def _get_full_student_profile(db: AsyncSession, student: Student) -> Stude
 async def update_student(
     id: UUID,
     student_in: StudentUpdate,
+    request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     """Update a student plus the linked parent/guardian and medical record. Only
     fields actually sent are changed (exclude_unset)."""
@@ -353,6 +370,22 @@ async def update_student(
             med = StudentMedical(school_id=UUID(school_id), student_id=student.id, **medical_data)
         db.add(med)
 
+    changed = sorted(data.keys())
+    if parent_data:
+        changed.append("parent")
+    if medical_data:
+        changed.append("medical")
+    await record_audit(
+        db,
+        action="student.updated",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="Student",
+        entity_id=student.id,
+        summary=f"Student {student.admission_number} updated ({', '.join(changed) or 'no fields'})",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     await db.refresh(student)
     return APIResponse(success=True, data=student, message="Student updated successfully")
@@ -365,8 +398,10 @@ async def update_student(
 )
 async def promote_students(
     *,
+    request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
     req: BulkPromoteRequest,
 ) -> Any:
     # Update bulk
@@ -377,6 +412,17 @@ async def promote_students(
             st.current_section_id = req.next_section_id
             st.academic_year_id = req.academic_year_id
             db.add(st)
+    await record_audit(
+        db,
+        action="student.promoted",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="Student",
+        entity_id=None,
+        summary=f"Promoted {len(req.student_ids)} students to class {req.next_class_id}",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     return APIResponse(
         success=True, message=f"Promoted {len(req.student_ids)} students successfully"
@@ -389,9 +435,11 @@ async def promote_students(
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
 async def bulk_import_students(
+    request: Request,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     content = await file.read()
     try:
@@ -504,6 +552,18 @@ async def bulk_import_students(
                 }
             )
 
+    await record_audit(
+        db,
+        action="student.imported",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="Student",
+        entity_id=None,
+        summary=f"Bulk CSV import: {success_count} admitted, {len(errors)} failed",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
     return APIResponse(
         success=True,
         data=BulkImportResult(success_count=success_count, failed_count=len(errors), errors=errors),
@@ -733,6 +793,18 @@ async def download_student_document(
     )
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    await record_audit(
+        db,
+        action="student.document_downloaded",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="StudentDocument",
+        entity_id=doc.id,
+        summary=f"{doc.document_type} downloaded for student {student.admission_number}",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
     if doc.storage_key:
         return APIResponse(
             success=True,

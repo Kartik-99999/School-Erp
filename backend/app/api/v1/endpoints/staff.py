@@ -9,6 +9,7 @@ from sqlalchemy.future import select
 
 from app.api import deps
 from app.core.limiter import limiter
+from app.crud.crud_audit import record_audit
 from app.crud.crud_staff import crud_attendance_staff, crud_staff, crud_staff_document
 from app.schemas.base import APIResponse
 from app.schemas.staff import (
@@ -232,6 +233,7 @@ async def download_staff_document(
     request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     """Mint a short-lived signed download URL for a private staff document
     (staff-only). Legacy public-URL rows return their stored URL."""
@@ -252,6 +254,18 @@ async def download_staff_document(
     )
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    await record_audit(
+        db,
+        action="staff.document_downloaded",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="StaffDocument",
+        entity_id=doc.id,
+        summary=f"Staff document {doc.document_type} downloaded",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
     if doc.storage_key:
         return APIResponse(
             success=True,

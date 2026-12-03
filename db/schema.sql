@@ -583,11 +583,13 @@ CREATE TABLE audit_logs (
     summary TEXT,
     content_hash VARCHAR(64),             -- sha256 integrity check
     ip_address VARCHAR(64),
+    request_id VARCHAR(64),               -- X-Request-ID correlation
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX idx_audit_logs_school ON audit_logs(school_id);
 CREATE INDEX idx_audit_logs_action ON audit_logs(action);
 CREATE INDEX idx_audit_logs_created ON audit_logs(created_at);
+CREATE INDEX idx_audit_logs_request ON audit_logs(request_id);
 
 CREATE TABLE password_reset_tokens (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

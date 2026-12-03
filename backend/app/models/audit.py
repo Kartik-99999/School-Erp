@@ -24,6 +24,9 @@ class AuditLog(Base):
     summary = Column(Text)  # human-readable description
     content_hash = Column(String(64))  # sha256 integrity check
     ip_address = Column(String(64))
+    # Correlation id for the originating HTTP request (X-Request-ID, generated
+    # per request when the client doesn't send one). Joins audit rows to logs.
+    request_id = Column(String(64), nullable=True, index=True)
     created_at = Column(
         DateTime(timezone=True), server_default=func.current_timestamp(), index=True
     )
