@@ -23,7 +23,7 @@ from app.crud.crud_fees import (
     crud_student_fee_concession,
 )
 from app.crud.crud_setup import crud_fee_head, crud_fee_structure
-from app.models.fees import FeePayment, FeeReceipt, FeeSchedule
+from app.models.fees import FeePayment, FeeReceipt, FeeSchedule, PaymentIntent
 from app.models.school import School
 from app.models.setup import FeeHead, FeeStructure
 from app.models.students import Student
@@ -49,8 +49,10 @@ from app.schemas.setup import (
 from app.utils.razorpay import (
     create_order,
     fetch_order,
-    get_captured_amount,
+    fetch_order_payments,
+    get_captured_paise,
     get_client,
+    inr_to_paise,
     verify_payment,
     verify_webhook_signature,
 )
@@ -447,19 +449,23 @@ async def _load_school(db: AsyncSession, school_id) -> Optional[School]:
 
 
 async def record_online_payment(
-    db: AsyncSession, school: School, order_id: str, payment_id: str, captured_inr
+    db: AsyncSession, school: School, order_id: str, payment_id: str
 ) -> FeeReceipt:
     """Single source of truth for recording an online payment — shared by the browser
     `verify` callback and the async webhook. Uses the SCHOOL's own Razorpay client.
 
-    Reads the validated intent (student_id / allocations) from the order's ``notes``,
-    sanity-checks notes.school_id == the school the client belongs to, activates that
-    tenant's RLS context manually (no JWT on the webhook path — admissions precedent),
-    dedupes on the payment id (idempotent), caps the allocation at the captured amount,
-    then records via the shared payment pipeline.
+    1. Fetches the order (intent source of truth) and the payment (authoritative
+       captured amount + status — only ``captured`` settles, never ``authorized``).
+    2. Activates that tenant's RLS context manually (no JWT on the webhook path).
+    3. Locks the durable payment-intent row (SELECT ... FOR UPDATE): a settled
+       intent returns its receipt (idempotent), a failed one 400s. Orders that
+       predate intents fall back to the order-notes flow.
+    4. Caps allocations at the captured paise (exact integer math, never float),
+       records via the shared pipeline, and marks the intent settled — with the
+       DB unique receipt index as the final backstop against duplicates.
     """
     client = get_client(school.razorpay_key_id, school.razorpay_key_secret)
-    order = fetch_order(client, order_id)
+    order = await fetch_order(client, order_id)
     notes = order.get("notes") or {}
     school_raw = notes.get("school_id")
     student_raw = notes.get("student_id")
@@ -469,6 +475,10 @@ async def record_online_payment(
     # The order's notes were stamped at initiate — it must belong to THIS school.
     if school_raw != str(school.id):
         raise HTTPException(status_code=400, detail="Order does not belong to this school.")
+    # Authoritative capture check: event payloads are hints; the payment fetch
+    # is proof. Uncaptured (authorized/failed) payments raise here (502) and are
+    # NEVER recorded as settled.
+    captured_paise = await get_captured_paise(client, payment_id)
     try:
         student_uuid = UUID(student_raw)
         allocations = [
@@ -490,7 +500,35 @@ async def record_online_payment(
         text("SELECT set_config('app.current_tenant', :t, true)"), {"t": str(school.id)}
     )
 
-    # Idempotency: a given Razorpay payment is recorded at most once.
+    # Serialize the racing callbacks on the durable intent row.
+    intent = (
+        (
+            await db.execute(
+                select(PaymentIntent)
+                .filter(
+                    PaymentIntent.school_id == school.id,
+                    PaymentIntent.razorpay_order_id == order_id,
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if intent is not None:
+        if intent.status == "settled" and intent.receipt_id:
+            settled = (
+                (await db.execute(select(FeeReceipt).filter(FeeReceipt.id == intent.receipt_id)))
+                .scalars()
+                .first()
+            )
+            if settled:
+                return settled
+        if intent.status in ("failed", "expired", "cancelled"):
+            raise HTTPException(status_code=400, detail="This payment intent is no longer payable.")
+
+    # Fast-path idempotency: a given Razorpay payment is recorded at most once.
+    # (The DB unique index is the race-proof backstop below.)
     existing = (
         (
             await db.execute(
@@ -506,9 +544,9 @@ async def record_online_payment(
     if existing:
         return existing
 
-    # Never credit dues for more than the school actually captured.
-    total_alloc = sum((a.amount for a in allocations), Decimal("0"))
-    if total_alloc - Decimal(str(captured_inr)) > Decimal("0.01"):
+    # Never credit dues for more than the school actually captured (exact paise math).
+    total_alloc_paise = sum((inr_to_paise(a.amount) for a in allocations), 0)
+    if total_alloc_paise > captured_paise:
         raise HTTPException(
             status_code=400, detail="Allocated amount exceeds the captured payment."
         )
@@ -523,12 +561,49 @@ async def record_online_payment(
     try:
         # process_payment re-validates each schedule (tenant + student + remaining due),
         # locks rows FOR UPDATE, and commits.
-        return await crud_fee_payment.process_payment(db, school.id, payment_in, None)
+        receipt = await crud_fee_payment.process_payment(db, school.id, payment_in, None)
+    except IntegrityError:
+        # Lost the race with the other callback: the unique receipt index fired.
+        # Roll back and return the winner's receipt (idempotent).
+        await db.rollback()
+        winner = (
+            (
+                await db.execute(
+                    select(FeeReceipt).filter(
+                        FeeReceipt.school_id == school.id,
+                        FeeReceipt.transaction_reference == payment_id,
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if winner:
+            return winner
+        raise HTTPException(status_code=500, detail="Temporary error processing the webhook.")
     except ValueError:
         logger.exception("Online payment intent rejected by process_payment")
         raise HTTPException(
             status_code=400, detail="Could not record the payment (dues may have changed)."
         )
+
+    if intent is not None:
+        intent.status = "settled"
+        intent.receipt_id = receipt.id
+        db.add(intent)
+    await record_audit(
+        db,
+        action="fee.online_payment.recorded",
+        school_id=school.id,
+        entity_type="FeeReceipt",
+        entity_id=receipt.id,
+        summary=(
+            f"Online payment {receipt.total_amount} recorded "
+            f"({receipt.receipt_number}, order {order_id})"
+        ),
+    )
+    await db.commit()
+    return receipt
 
 
 @router.post(
@@ -591,6 +666,23 @@ async def initiate_online_payment(
     if abs(total_alloc - payload.amount) > Decimal("0.01"):
         raise HTTPException(status_code=400, detail="Allocations must sum to the payment amount.")
 
+    # Durable intent FIRST (status pending): if order creation fails, the row
+    # documents the attempt; reconciliation expires stale ones.
+    intent = PaymentIntent(
+        school_id=UUID(school_id),
+        student_id=payload.student_id,
+        razorpay_order_id=None,
+        amount_paise=inr_to_paise(payload.amount),
+        allocations=[
+            {"fee_schedule_id": str(a.fee_schedule_id), "amount": str(a.amount)}
+            for a in payload.allocations
+        ],
+        status="pending",
+        created_by=UUID(token_data.user_id),
+    )
+    db.add(intent)
+    await db.flush()
+
     # Stash the full intent in the order notes (flat str->str map = the source of truth).
     notes = {
         "school_id": str(school_id),
@@ -602,9 +694,19 @@ async def initiate_online_payment(
             ]
         ),
     }
-    order = create_order(
-        client, payload.amount, receipt_id=f"fee_{payload.student_id}", notes=notes
-    )
+    try:
+        order = await create_order(
+            client, payload.amount, receipt_id=f"fee_{intent.id}", notes=notes
+        )
+    except HTTPException:
+        intent.status = "failed"
+        db.add(intent)
+        await db.commit()
+        raise
+    intent.razorpay_order_id = order.get("id")
+    intent.status = "created"
+    db.add(intent)
+    await db.commit()
     return APIResponse(success=True, data={"order": order, "key_id": school.razorpay_key_id})
 
 
@@ -639,9 +741,10 @@ async def verify_online_payment(
         raise HTTPException(
             status_code=400, detail="Payment verification failed (signature mismatch)."
         )
-    captured = get_captured_amount(client, payload.razorpay_payment_id)
+    # record_online_payment re-verifies captured status via the API (an
+    # authorized-but-uncaptured payment must never settle), then records.
     receipt = await record_online_payment(
-        db, school, payload.razorpay_order_id, payload.razorpay_payment_id, captured
+        db, school, payload.razorpay_order_id, payload.razorpay_payment_id
     )
     return APIResponse(success=True, data=receipt, message="Payment successful.")
 
@@ -682,22 +785,33 @@ async def razorpay_webhook(
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Malformed webhook body.")
 
-    if event.get("event") not in ("payment.captured", "order.paid"):
-        return {"status": "ignored"}  # ack unhandled events so Razorpay doesn't retry
-
+    kind = event.get("event")
     payload_obj = event.get("payload") or {}
     payment_entity = (payload_obj.get("payment") or {}).get("entity") or {}
     order_entity = (payload_obj.get("order") or {}).get("entity") or {}
+
+    if kind == "payment.failed":
+        # No money moved: mark the intent failed so it can't settle later.
+        order_id = payment_entity.get("order_id") or order_entity.get("id")
+        if order_id:
+            await _mark_intent(db, school.id, order_id, "failed")
+        return {"status": "ok"}
+
+    if kind in ("refund.processed", "refund.created"):
+        refund_entity = (payload_obj.get("refund") or {}).get("entity") or {}
+        await _record_refund(db, school, refund_entity.get("payment_id"), refund_entity.get("id"))
+        return {"status": "ok"}
+
+    if kind not in ("payment.captured", "order.paid"):
+        return {"status": "ignored"}  # ack unhandled events so Razorpay doesn't retry
+
     payment_id = payment_entity.get("id")
     order_id = payment_entity.get("order_id") or order_entity.get("id")
-    captured_paise = payment_entity.get("amount")
-    if captured_paise is None:
-        captured_paise = order_entity.get("amount_paid")
-    if not (order_id and payment_id and captured_paise is not None):
+    if not (order_id and payment_id):
         raise HTTPException(status_code=400, detail="Webhook missing order/payment fields.")
 
     try:
-        await record_online_payment(db, school, order_id, payment_id, float(captured_paise) / 100.0)
+        await record_online_payment(db, school, order_id, payment_id)
     except HTTPException:
         # Business/validation rejection (bad notes, cap, wrong school) or order-fetch 502 —
         # surface as-is: 4xx => Razorpay won't retry, 5xx => it retries.
@@ -706,6 +820,189 @@ async def razorpay_webhook(
         logger.exception("Razorpay webhook processing failed")
         raise HTTPException(status_code=500, detail="Temporary error processing the webhook.")
     return {"status": "ok"}
+
+
+async def _mark_intent(db: AsyncSession, school_id, order_id: str, status: str) -> None:
+    """Transition a payment intent (locked); no-op when unknown or settled."""
+    intent = (
+        (
+            await db.execute(
+                select(PaymentIntent)
+                .filter(
+                    PaymentIntent.school_id == school_id,
+                    PaymentIntent.razorpay_order_id == order_id,
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if intent is None or intent.status == "settled":
+        return
+    intent.status = status
+    db.add(intent)
+    await db.commit()
+
+
+async def _record_refund(db: AsyncSession, school: School, payment_id: str, refund_id: str) -> None:
+    """Reverse a settled receipt after a Razorpay refund: dues are un-credited
+    (schedules locked FOR UPDATE, ordered for deadlock safety) and the receipt
+    is marked Refunded. Idempotent — an already-refunded receipt is a no-op.
+    Unknown payments are ignored (nothing of ours to reverse)."""
+    if not payment_id:
+        return
+    receipt = (
+        (
+            await db.execute(
+                select(FeeReceipt).filter(
+                    FeeReceipt.school_id == school.id,
+                    FeeReceipt.transaction_reference == payment_id,
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if receipt is None or receipt.status == "Refunded":
+        return
+    pays = (
+        (
+            await db.execute(
+                select(FeePayment)
+                .filter(FeePayment.receipt_id == receipt.id)
+                .order_by(FeePayment.fee_schedule_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for pay in pays:
+        sched = (
+            (
+                await db.execute(
+                    select(FeeSchedule)
+                    .filter(FeeSchedule.id == pay.fee_schedule_id)
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if sched is None:
+            continue
+        sched.amount_paid = max(Decimal("0"), sched.amount_paid - pay.amount_allocated)
+        sched.status = (
+            "Paid"
+            if sched.amount_paid >= sched.net_due_amount
+            else ("Partial" if sched.amount_paid > 0 else "Pending")
+        )
+        db.add(sched)
+    receipt.status = "Refunded"
+    db.add(receipt)
+    await record_audit(
+        db,
+        action="fee.refund.recorded",
+        school_id=school.id,
+        entity_type="FeeReceipt",
+        entity_id=receipt.id,
+        summary=f"Refund {refund_id} reversed receipt {receipt.receipt_number}",
+    )
+    await db.commit()
+
+
+@router.post(
+    "/payments/online/reconcile",
+    response_model=APIResponse[dict],
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin", "Accountant"]))],
+)
+@limiter.limit("10/minute")
+async def reconcile_online_payments(
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+):
+    """Reconcile stuck payment intents (webhook missed or browser closed mid-flow).
+
+    For this school's intents older than 15 minutes still in pending/created
+    (max 50 per run): paid-at-Razorpay orders are settled through the standard
+    recorder (idempotent); orders unpaid after 24h are expired. Returns the
+    per-intent outcome report."""
+    from datetime import datetime, timedelta, timezone
+
+    school = await _load_school(db, UUID(school_id))
+    if not school or not school.razorpay_enabled:
+        raise HTTPException(
+            status_code=409, detail="Online payments are not configured for this school."
+        )
+    client = get_client(school.razorpay_key_id, school.razorpay_key_secret)
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
+    rows = (
+        (
+            await db.execute(
+                select(PaymentIntent)
+                .filter(
+                    PaymentIntent.school_id == UUID(school_id),
+                    PaymentIntent.status.in_(["pending", "created"]),
+                    PaymentIntent.created_at < cutoff,
+                )
+                .order_by(PaymentIntent.created_at)
+                .limit(50)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    report = {"settled": [], "expired": [], "still_pending": [], "errors": []}
+    for intent in rows:
+        try:
+            if not intent.razorpay_order_id:
+                intent.status = "expired"
+                db.add(intent)
+                report["expired"].append(str(intent.id))
+                continue
+            order = await fetch_order(client, intent.razorpay_order_id)
+            if order.get("status") == "paid":
+                pays = await fetch_order_payments(client, intent.razorpay_order_id)
+                captured = next((p for p in pays if p.get("status") == "captured"), None)
+                if not captured:
+                    report["still_pending"].append(str(intent.id))
+                    continue
+                receipt = await record_online_payment(
+                    db, school, intent.razorpay_order_id, captured["id"]
+                )
+                report["settled"].append(
+                    {"intent": str(intent.id), "receipt": receipt.receipt_number}
+                )
+            elif intent.created_at < datetime.now(timezone.utc) - timedelta(hours=24):
+                intent.status = "expired"
+                db.add(intent)
+                report["expired"].append(str(intent.id))
+            else:
+                report["still_pending"].append(str(intent.id))
+        except HTTPException as e:
+            report["errors"].append({"intent": str(intent.id), "detail": e.detail})
+        except Exception as e:  # noqa: BLE001 — one bad row must not stop the run
+            logger.exception("Reconciliation failed for intent %s", intent.id)
+            report["errors"].append({"intent": str(intent.id), "detail": str(e)[:120]})
+    await record_audit(
+        db,
+        action="fee.reconciliation.run",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="PaymentIntent",
+        entity_id=None,
+        summary=(
+            f"Reconciliation: {len(report['settled'])} settled, "
+            f"{len(report['expired'])} expired, {len(report['still_pending'])} pending, "
+            f"{len(report['errors'])} errors"
+        ),
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return APIResponse(success=True, data=report)
 
 
 @router.get(

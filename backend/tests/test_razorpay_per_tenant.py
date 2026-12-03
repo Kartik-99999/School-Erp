@@ -160,8 +160,11 @@ async def app_client():
     await app_engine.dispose()
 
 
-def _mock_client(monkeypatch, notes, *, sig_valid=True):
-    """Patch the fees module's get_client to return a mock Razorpay client."""
+def _mock_client(
+    monkeypatch, notes, *, sig_valid=True, payment_amount=50000, payment_status="captured"
+):
+    """Patch the fees module's get_client to return a mock Razorpay client. The
+    payment fetch is the AUTHORITATIVE capture proof (event amounts are hints)."""
     client = MagicMock()
     client.utility.verify_webhook_signature = (
         MagicMock(return_value=None)
@@ -169,7 +172,9 @@ def _mock_client(monkeypatch, notes, *, sig_valid=True):
         else MagicMock(side_effect=Exception("bad signature"))
     )
     client.order.fetch = MagicMock(return_value={"id": "order_x", "notes": notes})
-    client.payment.fetch = MagicMock(return_value={"status": "captured", "amount": 50000})
+    client.payment.fetch = MagicMock(
+        return_value={"status": payment_status, "amount": payment_amount}
+    )
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda key_id, key_secret: client)
     return client
 
@@ -289,14 +294,29 @@ async def test_webhook_idempotent(seeded, app_client, owner_session, monkeypatch
 
 async def test_webhook_caps_at_captured(seeded, app_client, owner_session, monkeypatch):
     notes = _notes(seeded["school_id"], seeded["student_id"], seeded["schedule_id"], amount="500")
-    _mock_client(monkeypatch, notes, sig_valid=True)
+    # Razorpay confirms only 100.00 captured against a 500.00 intent -> 400, nothing stored.
+    _mock_client(monkeypatch, notes, sig_valid=True, payment_amount=10000)
     pay = f"pay_{uuid.uuid4().hex[:10]}"
     r = await app_client.post(
         _hook_url(seeded["school_id"]),
-        content=json.dumps(_event("order_x", pay, 10000)),  # only 100.00 captured
+        content=json.dumps(_event("order_x", pay, 10000)),
         headers={"X-Razorpay-Signature": "ok"},
     )
     assert r.status_code == 400, r.text
+    assert len(await _receipts(owner_session, pay)) == 0
+
+
+async def test_webhook_rejects_uncaptured_payment(seeded, app_client, owner_session, monkeypatch):
+    notes = _notes(seeded["school_id"], seeded["student_id"], seeded["schedule_id"])
+    # Authorized but NOT captured: must never settle (502 => Razorpay retries).
+    _mock_client(monkeypatch, notes, sig_valid=True, payment_status="authorized")
+    pay = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await app_client.post(
+        _hook_url(seeded["school_id"]),
+        content=json.dumps(_event("order_x", pay, 50000)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 502, r.text
     assert len(await _receipts(owner_session, pay)) == 0
 
 

@@ -1,0 +1,443 @@
+"""Payment-correctness acceptance tests (G08): exact money, concurrent
+settlement, refunds, failed payments, and reconciliation. DB-backed; the
+Razorpay SDK is fully mocked (no production payments possible)."""
+
+import asyncio
+import json
+import uuid
+from datetime import date
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import settings
+from app.main import app
+
+API = settings.API_V1_STR
+PW = "Pay!Correct1"
+
+
+async def _reachable(uri: str) -> bool:
+    eng = create_async_engine(uri)
+    try:
+        async with eng.connect() as c:
+            await c.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+    finally:
+        await eng.dispose()
+
+
+@pytest_asyncio.fixture
+async def owner_session():
+    uri = settings.async_database_uri
+    if not await _reachable(uri):
+        pytest.skip("DB not reachable for payment-correctness tests")
+    engine = create_async_engine(uri)
+    Session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    async with Session() as s:
+        yield s
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def ac():
+    from app.db.session import engine as app_engine
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport, base_url="http://test", follow_redirects=True
+    ) as client:
+        yield client
+    await app_engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def pay(owner_session):
+    """School (Razorpay-configured) + admin + 2 students + one 199.99 due each."""
+    from app.core.security import get_password_hash
+
+    s = owner_session
+    suf = uuid.uuid4().hex[:8]
+    school = (
+        await s.execute(
+            text(
+                "INSERT INTO schools (name, subdomain, razorpay_enabled, razorpay_key_id,"
+                " razorpay_key_secret, razorpay_webhook_secret)"
+                " VALUES (:n, :s, TRUE, 'rzp_test_x', 'testsecret', 'whsecret') RETURNING id"
+            ),
+            {"n": f"PAY {suf}", "s": f"pay-{suf}"},
+        )
+    ).scalar()
+    roles = {}
+    for rname in ("School Admin", "Student"):
+        roles[rname] = (
+            await s.execute(
+                text("INSERT INTO roles (school_id, name) VALUES (:s, :n) RETURNING id"),
+                {"s": school, "n": rname},
+            )
+        ).scalar()
+
+    async def user(tag, role):
+        return (
+            await s.execute(
+                text(
+                    "INSERT INTO users (school_id, email, hashed_password, role_id)"
+                    " VALUES (:s, :e, :p, :r) RETURNING id"
+                ),
+                {
+                    "s": school,
+                    "e": f"{tag}-{suf}@x.com",
+                    "p": get_password_hash(PW),
+                    "r": roles[role],
+                },
+            )
+        ).scalar()
+
+    await user("pa", "School Admin")
+    u_s1, u_s2 = await user("ps1", "Student"), await user("ps2", "Student")
+    ay = (
+        await s.execute(
+            text(
+                "INSERT INTO academic_years (school_id, name, start_date, end_date, is_active)"
+                " VALUES (:s, 'PAY', '2026-04-01', '2027-03-31', TRUE) RETURNING id"
+            ),
+            {"s": school},
+        )
+    ).scalar()
+    students, schedules = {}, {}
+    for tag, uid in (("s1", u_s1), ("s2", u_s2)):
+        p = (
+            await s.execute(
+                text("INSERT INTO parents (school_id) VALUES (:s) RETURNING id"), {"s": school}
+            )
+        ).scalar()
+        st = (
+            await s.execute(
+                text(
+                    "INSERT INTO students (school_id, user_id, parent_id, admission_number,"
+                    " first_name, last_name, dob) VALUES (:s, :u, :p, :a, 'P', :t, '2015-01-01')"
+                    " RETURNING id"
+                ),
+                {"s": school, "u": uid, "p": p, "a": f"PAY-{tag}-{suf}", "t": tag},
+            )
+        ).scalar()
+        sch = (
+            await s.execute(
+                text(
+                    "INSERT INTO fee_schedules (school_id, student_id, academic_year_id,"
+                    " due_date, base_amount, concession_amount, net_due_amount, amount_paid,"
+                    " status) VALUES (:s, :st, :ay, :d, 199.99, 0, 199.99, 0, 'Pending')"
+                    " RETURNING id"
+                ),
+                {"s": school, "st": st, "ay": ay, "d": date(2026, 5, 1)},
+            )
+        ).scalar()
+        students[tag], schedules[tag] = str(st), str(sch)
+    await s.commit()
+    try:
+        yield {
+            "school": str(school),
+            "sub": f"pay-{suf}",
+            "admin": f"pa-{suf}@x.com",
+            "s1": f"ps1-{suf}@x.com",
+            "s2": f"ps2-{suf}@x.com",
+            "students": students,
+            "schedules": schedules,
+        }
+    finally:
+        await s.execute(text("DELETE FROM fee_payments WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM payment_intents WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM fee_receipts WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM fee_schedules WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM students WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM parents WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM audit_logs WHERE school_id = :s"), {"s": school})
+        await s.execute(
+            text(
+                "DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE school_id = :s)"
+            ),
+            {"s": school},
+        )
+        await s.execute(text("DELETE FROM users WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM roles WHERE school_id = :s"), {"s": school})
+        await s.execute(text("DELETE FROM academic_years WHERE id = :a"), {"a": ay})
+        await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": school})
+        await s.commit()
+
+
+def _mock_rzp(
+    monkeypatch,
+    *,
+    order_id="order_1",
+    notes=None,
+    payment_status="captured",
+    payment_amount=19999,
+    order_status="paid",
+    payments=None,
+    sig_valid=True,
+):
+    client = MagicMock()
+    client.utility.verify_webhook_signature = (
+        MagicMock(return_value=None)
+        if sig_valid
+        else MagicMock(side_effect=Exception("bad signature"))
+    )
+    client.utility.verify_payment_signature = MagicMock(return_value=None)
+    client.order.fetch = MagicMock(
+        return_value={"id": order_id, "notes": notes or {}, "status": order_status}
+    )
+    client.order.create = MagicMock(return_value={"id": order_id, "status": "created"})
+    client.order.payments = MagicMock(
+        return_value={"items": payments if payments is not None else []}
+    )
+    client.payment.fetch = MagicMock(
+        return_value={"status": payment_status, "amount": payment_amount}
+    )
+    monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    return client
+
+
+async def _login(ac, email):
+    r = await ac.post(f"{API}/auth/login", data={"username": email, "password": PW})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _notes(pay, tag="s1"):
+    return {
+        "school_id": pay["school"],
+        "student_id": pay["students"][tag],
+        "intent": json.dumps([{"fee_schedule_id": pay["schedules"][tag], "amount": "199.99"}]),
+    }
+
+
+def _captured_event(order_id, payment_id, paise):
+    return {
+        "event": "payment.captured",
+        "payload": {
+            "payment": {"entity": {"id": payment_id, "order_id": order_id, "amount": paise}}
+        },
+    }
+
+
+async def _receipt_count(owner_session, payment_id):
+    await owner_session.rollback()
+    return (
+        await owner_session.execute(
+            text("SELECT count(*) FROM fee_receipts WHERE transaction_reference = :p"),
+            {"p": payment_id},
+        )
+    ).scalar()
+
+
+async def test_exact_money_settlement(pay, ac, owner_session, monkeypatch):
+    # 199.99 INR (19999 paise — the classic float trap: 19.999*1000-style
+    # truncation) settles to the exact paise, no float anywhere.
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+    row = (
+        (
+            await owner_session.execute(
+                text("SELECT total_amount FROM fee_receipts WHERE transaction_reference = :p"),
+                {"p": pid},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    assert Decimal(row["total_amount"]) == Decimal("199.99")
+    sched = (
+        (
+            await owner_session.execute(
+                text("SELECT amount_paid, status FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+                {"i": pay["schedules"]["s1"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    assert Decimal(sched["amount_paid"]) == Decimal("199.99") and sched["status"] == "Paid"
+
+
+async def test_concurrent_webhook_and_verify_single_receipt(pay, ac, owner_session, monkeypatch):
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    h = await _login(ac, pay["s1"])
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    hook = ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    browser = ac.post(
+        f"{API}/fees/payments/online/verify",
+        headers=h,
+        json={
+            "razorpay_order_id": "order_1",
+            "razorpay_payment_id": pid,
+            "razorpay_signature": "sig",
+        },
+    )
+    r1, r2 = await asyncio.gather(hook, browser)
+    assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
+    assert await _receipt_count(owner_session, pid) == 1
+
+
+async def test_unauthorized_payment_attempts_fail(pay, ac, owner_session, monkeypatch):
+    _mock_rzp(monkeypatch, notes=_notes(pay))
+    h2 = await _login(ac, pay["s2"])
+    # Student 2 cannot initiate for student 1's dues...
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h2,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 403, r.text
+    # ...and anonymous callers can't verify or reconcile.
+    assert (
+        await ac.post(
+            f"{API}/fees/payments/online/verify",
+            json={"razorpay_order_id": "o", "razorpay_payment_id": "p", "razorpay_signature": "s"},
+        )
+    ).status_code == 401
+    assert (await ac.post(f"{API}/fees/payments/online/reconcile")).status_code == 401
+
+
+async def test_refund_reverses_dues_idempotently(pay, ac, owner_session, monkeypatch):
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+    refund_body = json.dumps(
+        {
+            "event": "refund.processed",
+            "payload": {"refund": {"entity": {"id": "rf_1", "payment_id": pid}}},
+        }
+    )
+    url = f"{API}/fees/payments/online/webhook/{pay['school']}"
+    assert (
+        await ac.post(url, content=refund_body, headers={"X-Razorpay-Signature": "ok"})
+    ).status_code == 200
+    assert (
+        await ac.post(url, content=refund_body, headers={"X-Razorpay-Signature": "ok"})
+    ).status_code == 200
+    await owner_session.rollback()
+    st = (
+        await owner_session.execute(
+            text("SELECT status FROM fee_receipts WHERE transaction_reference = :p"), {"p": pid}
+        )
+    ).scalar()
+    sched = (
+        (
+            await owner_session.execute(
+                text("SELECT amount_paid, status FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+                {"i": pay["schedules"]["s1"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    assert st == "Refunded"
+    assert Decimal(sched["amount_paid"]) == Decimal("0") and sched["status"] == "Pending"
+
+
+async def test_failed_payment_cannot_settle_later(pay, ac, owner_session, monkeypatch):
+    h = await _login(ac, pay["admin"])
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    # Initiate through the API so a durable intent exists.
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["order"]["id"] == "order_1"
+    url = f"{API}/fees/payments/online/webhook/{pay['school']}"
+    failed = json.dumps(
+        {
+            "event": "payment.failed",
+            "payload": {"payment": {"entity": {"id": "pay_f", "order_id": "order_1"}}},
+        }
+    )
+    assert (
+        await ac.post(url, content=failed, headers={"X-Razorpay-Signature": "ok"})
+    ).status_code == 200
+    # A later 'captured' event for the dead order is rejected, not settled.
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        url,
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 400, r.text
+    assert await _receipt_count(owner_session, pid) == 0
+    await owner_session.rollback()
+    st = (
+        await owner_session.execute(
+            text(
+                "SELECT status FROM payment_intents WHERE school_id = CAST(:s AS uuid)"
+                " AND razorpay_order_id = 'order_1'"
+            ),
+            {"s": pay["school"]},
+        )
+    ).scalar()
+    assert st == "failed"
+
+
+async def test_reconcile_settles_missed_webhook(pay, ac, owner_session, monkeypatch):
+    h = await _login(ac, pay["admin"])
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    _mock_rzp(
+        monkeypatch,
+        notes=_notes(pay),
+        payment_amount=19999,
+        payments=[{"id": pid, "status": "captured", "amount": 19999}],
+    )
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    # Age the intent past the 15-minute window, then reconcile (no webhook ever came).
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '1 hour' WHERE razorpay_order_id = 'order_1'"
+        )
+    )
+    await owner_session.commit()
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["data"]["settled"]) == 1
+    assert await _receipt_count(owner_session, pid) == 1
+    # Second run finds nothing to do.
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.json()["data"]["settled"] == []

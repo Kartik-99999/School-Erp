@@ -405,6 +405,28 @@ CREATE TABLE fee_receipts (
     status VARCHAR(50) DEFAULT 'Success',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+-- DB-level idempotency for online payments: one Razorpay payment id settles at
+-- most one receipt per school (closes the check-then-insert race between the
+-- browser callback and the async webhook).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_razorpay_receipt_ref
+    ON fee_receipts(school_id, transaction_reference) WHERE payment_mode = 'Razorpay';
+
+CREATE TABLE payment_intents (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+    student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    razorpay_order_id VARCHAR(100),
+    amount_paise INTEGER NOT NULL,
+    allocations JSONB NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    receipt_id UUID REFERENCES fee_receipts(id),
+    created_by UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_payment_intents_school ON payment_intents(school_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_intent_order
+    ON payment_intents(school_id, razorpay_order_id) WHERE razorpay_order_id IS NOT NULL;
 
 CREATE TABLE fee_payments (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
