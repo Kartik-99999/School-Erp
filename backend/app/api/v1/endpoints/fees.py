@@ -15,6 +15,7 @@ from sqlalchemy.future import select
 import app.utils.pdf as pdf_module
 from app.api import deps
 from app.core.limiter import limiter
+from app.core.metrics import inc as metrics_inc
 from app.crud.crud_audit import record_audit
 from app.crud.crud_fees import (
     crud_fee_concession,
@@ -1106,6 +1107,9 @@ async def reconcile_online_payments(
         ip_address=request.client.host if request.client else None,
     )
     await db.commit()
+    metrics_inc("reconcile_runs")
+    metrics_inc("reconcile_settled", len(report["settled"]))
+    metrics_inc("reconcile_errors", len(report["errors"]))
     return APIResponse(success=True, data=report)
 
 

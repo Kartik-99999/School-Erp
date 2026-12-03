@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -13,6 +14,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import settings
 from app.core.limiter import limiter
+from app.core.metrics import observe_request, route_key, snapshot
 from app.crud.crud_audit import request_id_var
 
 logger = logging.getLogger(__name__)
@@ -74,6 +76,33 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(RequestIDMiddleware)
 
+
+class MetricsMiddleware(BaseHTTPMiddleware):
+    """Record per-route counts + latency for GET /metrics. Collapses routed
+    params to {name} (exact, via scope path_params) and sanitizes the rest,
+    so cardinality stays bounded."""
+
+    async def dispatch(self, request: Request, call_next):
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+            status = response.status_code
+        except Exception:
+            status = 500
+            raise
+        finally:
+            seconds = time.perf_counter() - start
+            observe_request(
+                request.method,
+                route_key(request.url.path, request.scope.get("path_params")),
+                status,
+                seconds,
+            )
+        return response
+
+
+app.add_middleware(MetricsMiddleware)
+
 # Set up CORS. Exact base origins plus a regex that also allows tenant
 # subdomains (e.g. dcmc.localhost:3001) — without it, client-side calls from a
 # school subdomain are blocked by the browser.
@@ -115,6 +144,25 @@ async def readiness_check():
     if version not in heads:
         return {"ready": False, "reason": f"schema at {version}, head is {heads}"}
     return {"ready": True, "version": settings.VERSION, "schema": version}
+
+
+@app.get("/metrics")
+async def metrics_endpoint():
+    """Scrape-friendly JSON metrics: per-route counts/status/latency, named
+    security+payment signals, and DB pool stats. Counts only — no PII."""
+    from app.db.session import engine
+
+    pool = {}
+    try:
+        pool = {
+            "size": engine.pool.size(),
+            "checked_in": engine.pool.checkedin(),
+            "checked_out": engine.pool.checkedout(),
+            "overflow": engine.pool.overflow(),
+        }
+    except Exception:  # noqa: BLE001 — pool introspection is best-effort
+        pass
+    return snapshot(pool=pool)
 
 
 from app.api.v1.api import api_router

@@ -15,6 +15,7 @@ from app.api import deps
 from app.core.config import settings
 from app.core.jwt import create_access_token, create_mfa_token
 from app.core.limiter import limiter
+from app.core.metrics import inc as metrics_inc
 from app.core.security import (
     aget_password_hash,
     averify_password,
@@ -320,6 +321,7 @@ async def login_access_token(
     ident = await preauth.auth_lookup(db, form_data.username)
     candidate = ident["hashed_password"] if ident else _DUMMY_HASH
     if not ident or not await averify_password(form_data.password, candidate):
+        metrics_inc("auth_login_failure")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -350,6 +352,7 @@ async def login_access_token(
             # Generic 401 (identical to a wrong password): a distinct 403 here
             # would be a password oracle — 403 means "password correct, wrong
             # school", confirming guesses for a known email.
+            metrics_inc("auth_login_failure")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect email or password",
@@ -445,6 +448,7 @@ async def refresh_access_token(
                 ip_address=request.client.host if request.client else None,
             )
             await db.commit()
+            metrics_inc("auth_refresh_reuse_detected")
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
     if rt["is_deleted"] or not rt["is_active"]:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
