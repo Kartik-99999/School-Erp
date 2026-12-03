@@ -103,9 +103,7 @@ async def readiness_check():
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-            version = (
-                await conn.execute(text("SELECT version_num FROM alembic_version"))
-            ).scalar()
+            version = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
     except Exception as e:  # noqa: BLE001 — readiness reports, never raises internals
         return {"ready": False, "reason": f"database unreachable: {type(e).__name__}"}
     from alembic.config import Config
