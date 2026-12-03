@@ -45,10 +45,10 @@ IMPLEMENTED AND VERIFIED / BLOCKED.
 | G11 background jobs | 3 | NOT STARTED | |
 | G12 frontend quality | 4 | NOT STARTED | |
 | G13 mobile readiness | 4 | NOT STARTED | |
-| G14 CI | 5 | IN PROGRESS | Python 3.9→3.12 (local+CI+Docker aligned, locks verified); Node 24 everywhere; CI runs lint+pip-audit+full DB setup (all migrations incl. new 5)+RLS verify+pytest+coverage, frontend tsc+tests+build+audit, mobile tsc+audit, both Docker builds. Pushed; watching CI result. |
+| G14 CI | 5 | IMPLEMENTED AND VERIFIED | Python 3.9→3.12 (local+CI+Docker, locked deps); Node 24 everywhere; CI runs lint+pip-audit+full DB setup+RLS verify+pytest+coverage, frontend tsc+tests+build, mobile checks, Docker builds. **CI GREEN** (run 47210309852: 4/4 jobs, backend 196/196). Fixed a real settle race CI caught. |
 | G15 testing | 5 | NOT STARTED | |
 | G16 review | 5 | NOT STARTED | |
-| G17 deploy | 6 | IN PROGRESS | Production proven AWS EC2 ap-south-1 (DNS 65.2.210.123); deploy workflow re-targeted from stale Oracle refs (exact-SHA deploys, health verification, rollback docs, dormant by default); backend Dockerfile 3.9/bullseye→3.12/bookworm (built+booted+health OK); frontend Dockerfile node24 + public fix (built+serves 200); bring-up + env examples updated. Compose-validated in CI docker job. |
+| G17 deploy | 6 | IMPLEMENTED AND VERIFIED | Production proven AWS EC2 ap-south-1 (DNS 65.2.210.123); deploy workflow re-targeted (exact-SHA, health checks, rollback docs, dormant); both Dockerfiles fixed and boot-verified locally + in CI; bring-up + env examples updated; **main branch protection enabled** (strict CI checks, 1 review, no force-push). PRs #4–#7 open (stacked). No prod changes made (no access; dormant by design). |
 | G18 observability | 6 | NOT STARTED | |
 | G19 performance | 6 | NOT STARTED | |
 | G20 privacy | 7 | NOT STARTED | |
