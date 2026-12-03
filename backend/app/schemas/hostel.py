@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
@@ -25,7 +26,7 @@ class HostelRoomBase(BaseModel):
     room_number: str
     room_type: str
     capacity: int
-    monthly_fee: float
+    monthly_fee: Decimal  # money: Decimal, never float
 
 
 class HostelRoomCreate(HostelRoomBase):

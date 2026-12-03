@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Dict, Optional
 from uuid import UUID
 
@@ -59,8 +60,8 @@ class SchoolResponse(SchoolBase):
 class SubscriptionPlanBase(BaseModel):
     name: str
     description: Optional[str] = None
-    price_monthly: float
-    price_annual: float
+    price_monthly: Decimal
+    price_annual: Decimal
     features: Dict[str, Any] = {}
 
 
@@ -76,7 +77,7 @@ class SubscriptionPlanResponse(SubscriptionPlanBase):
 class BillingHistoryResponse(BaseModel):
     id: UUID
     school_id: UUID
-    amount: float
+    amount: Decimal
     currency: str
     status: str
     invoice_url: Optional[str] = None

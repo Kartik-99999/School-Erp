@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
@@ -156,7 +157,7 @@ class FeeStructureBase(BaseModel):
     academic_year_id: UUID
     class_id: UUID
     fee_head_id: UUID
-    amount: float
+    amount: Decimal  # Decimal, never float: money must not pass through binary floats
     frequency: str
 
 
@@ -165,7 +166,7 @@ class FeeStructureCreate(FeeStructureBase):
 
 
 class FeeStructureUpdate(BaseModel):
-    amount: Optional[float] = None
+    amount: Optional[Decimal] = None
     frequency: Optional[str] = None
 
 
