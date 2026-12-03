@@ -19,6 +19,9 @@ class Resource(Base):
     file_url = Column(Text, nullable=True)  # Cloudinary secure URL
     file_name = Column(String(255), nullable=True)
     file_type = Column(String(100), nullable=True)
+    # Cloudinary private-asset key (<public_id>.<ext>) for new uploads; reads
+    # mint short-lived signed URLs. NULL = legacy public URL / external only.
+    storage_key = Column(Text, nullable=True)
     external_url = Column(Text, nullable=True)
     # All | Staff | Parents | Students | Specific Class  (mirrors Notice.target_audience)
     target_audience = Column(String(50), nullable=False, server_default="All")

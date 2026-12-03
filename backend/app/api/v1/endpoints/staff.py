@@ -3,11 +3,12 @@ from datetime import date
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
+from app.core.limiter import limiter
 from app.crud.crud_staff import crud_attendance_staff, crud_staff, crud_staff_document
 from app.schemas.base import APIResponse
 from app.schemas.staff import (
@@ -19,7 +20,7 @@ from app.schemas.staff import (
     StaffDocumentResponse,
     StaffResponse,
 )
-from app.utils.cloudinary import upload_file
+from app.utils.cloudinary import signed_download_url, upload_private, validate_upload
 
 router = APIRouter()
 
@@ -195,8 +196,10 @@ async def get_staff_profile(
     response_model=APIResponse[StaffDocumentResponse],
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
+@limiter.limit("20/minute")
 async def upload_staff_document(
     id: UUID,
+    request: Request,
     document_type: str = Form(...),
     file: UploadFile = File(...),
     db: AsyncSession = Depends(deps.set_tenant_context),
@@ -207,11 +210,54 @@ async def upload_staff_document(
         raise HTTPException(status_code=404, detail="Staff not found")
 
     content = await file.read()
-    url = upload_file(content, folder=f"school_{school_id}/staff")
+    validate_upload(file.filename, content)
+    storage_key, url = upload_private(content, folder=f"school_{school_id}/staff")
 
-    doc_in = StaffDocumentCreate(staff_id=id, document_type=document_type, document_url=url)
+    doc_in = StaffDocumentCreate(
+        staff_id=id, document_type=document_type, document_url=url, storage_key=storage_key
+    )
     doc = await crud_staff_document.create(db, obj_in=doc_in, school_id=school_id)
     return APIResponse(success=True, data=doc, message="Document uploaded successfully")
+
+
+@router.get(
+    "/{id}/documents/{doc_id}/download",
+    response_model=APIResponse[dict],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
+@limiter.limit("60/minute")
+async def download_staff_document(
+    id: UUID,
+    doc_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+) -> Any:
+    """Mint a short-lived signed download URL for a private staff document
+    (staff-only). Legacy public-URL rows return their stored URL."""
+    from app.models.staff import StaffDocument
+
+    doc = (
+        (
+            await db.execute(
+                select(StaffDocument).filter(
+                    StaffDocument.id == doc_id,
+                    StaffDocument.staff_id == id,
+                    StaffDocument.school_id == UUID(school_id),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if doc.storage_key:
+        return APIResponse(
+            success=True,
+            data={"download_url": signed_download_url(doc.storage_key), "expires_in": 300},
+        )
+    return APIResponse(success=True, data={"download_url": doc.document_url, "expires_in": None})
 
 
 @router.post(

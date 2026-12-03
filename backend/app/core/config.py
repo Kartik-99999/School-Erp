@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     CLOUDINARY_CLOUD_NAME: str = "demo"
     CLOUDINARY_API_KEY: str = "demo_key"
     CLOUDINARY_API_SECRET: str = "demo_secret"
+    # Optional Cloudinary moderation add-on for uploads (e.g. a malware-scanning
+    # add-on tag). Unset by default; see app/utils/cloudinary.py.
+    CLOUDINARY_MODERATION: Optional[str] = None
 
     # Razorpay is configured PER-SCHOOL now (encrypted on the School row), not globally —
     # see app/models/school.py + app/utils/razorpay.get_client().

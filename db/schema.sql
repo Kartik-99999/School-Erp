@@ -199,6 +199,7 @@ CREATE TABLE staff_documents (
     staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
     document_type VARCHAR(100), -- Resume, ID Proof, Certificate
     document_url TEXT NOT NULL,
+    storage_key TEXT, -- Cloudinary private-asset key (<public_id>.<ext>), NULL = legacy URL
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -627,6 +628,7 @@ CREATE TABLE student_documents (
     student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     document_type VARCHAR(100),
     document_url TEXT NOT NULL,
+    storage_key TEXT, -- Cloudinary private-asset key (<public_id>.<ext>), NULL = legacy URL
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -771,6 +773,7 @@ CREATE TABLE resources (
     file_url TEXT,
     file_name VARCHAR(255),
     file_type VARCHAR(100),
+    storage_key TEXT, -- Cloudinary private-asset key (<public_id>.<ext>), NULL = legacy URL
     external_url TEXT,
     target_audience VARCHAR(50) NOT NULL DEFAULT 'All', -- All|Staff|Parents|Students|Specific Class
     target_class_id UUID REFERENCES classes(id) ON DELETE SET NULL,

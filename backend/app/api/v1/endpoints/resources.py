@@ -1,40 +1,32 @@
-import os
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy import and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
+from app.core.limiter import limiter
 from app.models.resources import Resource
 from app.models.students import Parent, Student
 from app.schemas.base import APIResponse
 from app.schemas.resources import ResourceResponse
-from app.utils.cloudinary import upload_file
+from app.utils.cloudinary import (
+    ALLOWED_RESOURCE_EXTENSIONS,
+    MAX_DOC_BYTES,
+    destroy_asset,
+    signed_download_url,
+    upload_private,
+    validate_upload,
+)
 
 router = APIRouter()
 
 ALLOWED_CATEGORIES = {"Study Material", "Syllabus", "Circular", "Other"}
 ALLOWED_AUDIENCES = {"All", "Staff", "Parents", "Students", "Specific Class"}
-ALLOWED_EXTENSIONS = {
-    ".pdf",
-    ".doc",
-    ".docx",
-    ".ppt",
-    ".pptx",
-    ".xls",
-    ".xlsx",
-    ".txt",
-    ".zip",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".webp",
-}
-MAX_FILE_BYTES = 15 * 1024 * 1024  # 15 MB
+ALLOWED_EXTENSIONS = ALLOWED_RESOURCE_EXTENSIONS
+MAX_FILE_BYTES = MAX_DOC_BYTES
 # Internal/staff roles see every resource in their tenant.
 _STAFF_ROLES = ("School Admin", "Super Admin", "Teacher", "Accountant")
 
@@ -97,7 +89,9 @@ async def _visible_filter(db: AsyncSession, token_data: deps.TokenData):
     response_model=APIResponse[ResourceResponse],
     dependencies=[Depends(deps.require_roles(["Teacher", "School Admin", "Super Admin"]))],
 )
+@limiter.limit("20/minute")
 async def create_resource(
+    request: Request,
     title: str = Form(...),
     category: str = Form(...),
     target_audience: str = Form("All"),
@@ -125,17 +119,14 @@ async def create_resource(
     file_url = None
     file_name = None
     file_type = None
+    storage_key = None
     if file is not None and file.filename:
-        ext = os.path.splitext(file.filename)[1].lower()
-        if ext not in ALLOWED_EXTENSIONS:
-            raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'.")
         content = await file.read()
-        if not content:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-        if len(content) > MAX_FILE_BYTES:
-            raise HTTPException(status_code=400, detail="File too large (max 15 MB).")
-        file_url = upload_file(content, folder=f"school_erp/{school_id}/resources")
-        file_name = file.filename
+        safe_name, ext = validate_upload(
+            file.filename, content, allowed_exts=ALLOWED_EXTENSIONS, max_bytes=MAX_FILE_BYTES
+        )
+        storage_key, file_url = upload_private(content, folder=f"school_erp/{school_id}/resources")
+        file_name = safe_name
         file_type = ext.lstrip(".")
 
     ext_url = (external_url or "").strip() or None
@@ -150,6 +141,7 @@ async def create_resource(
         file_url=file_url,
         file_name=file_name,
         file_type=file_type,
+        storage_key=storage_key,
         external_url=ext_url,
         target_audience=target_audience,
         target_class_id=target_class_id,
@@ -181,6 +173,11 @@ async def list_resources(
         query = query.filter(Resource.category == category)
     query = query.order_by(Resource.created_at.desc())
     rows = (await db.execute(query)).scalars().all()
+    # Private attachments are served as fresh signed URLs (short-lived); the
+    # audience filter above already ran, so only visible rows are signed.
+    for r in rows:
+        if r.storage_key:
+            r.file_url = signed_download_url(r.storage_key)
     return APIResponse(success=True, data=rows)
 
 
@@ -201,6 +198,8 @@ async def get_resource(
     resource = (await db.execute(query)).scalars().first()
     if not resource:
         raise HTTPException(status_code=404, detail="Resource not found")
+    if resource.storage_key:
+        resource.file_url = signed_download_url(resource.storage_key)
     return APIResponse(success=True, data=resource)
 
 
@@ -234,7 +233,10 @@ async def delete_resource(
         raise HTTPException(status_code=404, detail="Resource not found")
     if token_data.role == "Teacher" and resource.uploaded_by != UUID(token_data.user_id):
         raise HTTPException(status_code=403, detail="You can only delete resources you uploaded.")
+    storage_key = resource.storage_key
     resource.is_deleted = True
     db.add(resource)
     await db.commit()
+    if storage_key:
+        destroy_asset(storage_key)  # best-effort; row is hidden either way
     return APIResponse(success=True, message="Resource deleted.")

@@ -59,6 +59,7 @@ class StaffDocumentBase(BaseModel):
     staff_id: UUID
     document_type: str
     document_url: str
+    storage_key: Optional[str] = None
 
 
 class StaffDocumentCreate(StaffDocumentBase):

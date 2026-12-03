@@ -5,13 +5,14 @@ from typing import Any, List, Optional
 from uuid import UUID
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import asc, desc, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
+from app.core.limiter import limiter
 from app.crud.crud_student import crud_student
 from app.models.school import School
 from app.models.setup import AcademicYear, ClassModel, Section
@@ -28,7 +29,12 @@ from app.schemas.students import (
     StudentResponse,
     StudentUpdate,
 )
-from app.utils.cloudinary import upload_file
+from app.utils.cloudinary import (
+    destroy_asset,
+    signed_download_url,
+    upload_private,
+    validate_upload,
+)
 from app.utils.masking import drop_masked_pii
 from app.utils.pdf import generate_pdf
 
@@ -595,6 +601,11 @@ async def list_student_documents(
                 "id": str(d.id),
                 "document_type": d.document_type,
                 "document_url": d.document_url,
+                # Private assets are fetched through the signed download URL
+                # (short-lived); legacy rows expose their stored URL as-is.
+                "download_url": (
+                    signed_download_url(d.storage_key) if d.storage_key else d.document_url
+                ),
                 "created_at": str(d.created_at),
             }
             for d in rows
@@ -607,24 +618,29 @@ async def list_student_documents(
     response_model=APIResponse[dict],
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
+@limiter.limit("20/minute")
 async def add_student_document(
     id: UUID,
+    request: Request,
     document_type: str = Form(...),
     file: Optional[UploadFile] = File(None),
     document_url: Optional[str] = Form(None),
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
 ) -> Any:
-    """Attach a document to a student — either by uploading a file (stored on
-    Cloudinary) or by referencing an already-hosted URL."""
+    """Attach a document to a student — either by uploading a file (validated,
+    stored as a PRIVATE Cloudinary asset) or by referencing an already-hosted
+    URL."""
     student = await crud_student.get(db, id=id, school_id=school_id)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
     url = (document_url or "").strip() or None
-    if file is not None:
+    storage_key = None
+    if file is not None and file.filename:
         content = await file.read()
-        url = upload_file(content, folder=f"students/{id}/documents")
+        validate_upload(file.filename, content)
+        storage_key, url = upload_private(content, folder=f"school_{school_id}/students")
     if not url:
         raise HTTPException(status_code=400, detail="Provide a file or a document URL.")
 
@@ -633,6 +649,7 @@ async def add_student_document(
         student_id=id,
         document_type=document_type,
         document_url=url,
+        storage_key=storage_key,
     )
     db.add(doc)
     await db.commit()
@@ -643,6 +660,9 @@ async def add_student_document(
             "id": str(doc.id),
             "document_type": doc.document_type,
             "document_url": doc.document_url,
+            "download_url": (
+                signed_download_url(doc.storage_key) if doc.storage_key else doc.document_url
+            ),
         },
         message="Document added",
     )
@@ -674,6 +694,48 @@ async def delete_student_document(
     )
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    storage_key = doc.storage_key
     await db.delete(doc)
     await db.commit()
+    if storage_key:
+        destroy_asset(storage_key)  # best-effort; row is gone either way
     return APIResponse(success=True, message="Document deleted")
+
+
+@router.get("/{id}/documents/{doc_id}/download", response_model=APIResponse[dict])
+@limiter.limit("60/minute")
+async def download_student_document(
+    id: UUID,
+    doc_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+) -> Any:
+    """Mint a short-lived signed download URL for a private document, after
+    tenant + ownership checks. Legacy public-URL rows return their stored URL."""
+    student = await crud_student.get(db, id=id, school_id=school_id)
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    await _authorize_student_access(db, token_data, school_id, student)
+    doc = (
+        (
+            await db.execute(
+                select(StudentDocument).filter(
+                    StudentDocument.id == doc_id,
+                    StudentDocument.student_id == id,
+                    StudentDocument.school_id == UUID(school_id),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if doc.storage_key:
+        return APIResponse(
+            success=True,
+            data={"download_url": signed_download_url(doc.storage_key), "expires_in": 300},
+        )
+    return APIResponse(success=True, data={"download_url": doc.document_url, "expires_in": None})

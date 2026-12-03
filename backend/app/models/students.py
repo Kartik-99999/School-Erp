@@ -109,6 +109,9 @@ class StudentDocument(Base):
     )
     document_type = Column(String(100))
     document_url = Column(Text, nullable=False)
+    # Cloudinary private-asset key (<public_id>.<ext>) for new uploads; downloads
+    # are served as short-lived signed URLs. NULL = legacy public/external URL.
+    storage_key = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
     updated_at = Column(
         DateTime(timezone=True),
