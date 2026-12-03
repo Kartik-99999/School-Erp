@@ -35,8 +35,55 @@ def test_access_token_signed_with_private_verifies_with_public():
     payload = decode_token(token)  # verifies the signature with the public key
     assert payload["sub"] == "user-1"
     assert payload["role"] == "School Admin"
+    assert payload["purpose"] == "access"
+    assert payload["iss"] == settings.JWT_ISSUER
+    assert payload["aud"] == settings.JWT_AUDIENCE
     # Verifying directly with the public key works too.
-    assert jwt.decode(token, settings.jwt_public_key, algorithms=["RS256"])["sub"] == "user-1"
+    assert (
+        jwt.decode(
+            token,
+            settings.jwt_public_key,
+            algorithms=["RS256"],
+            issuer=settings.JWT_ISSUER,
+            audience=settings.JWT_AUDIENCE,
+        )["sub"]
+        == "user-1"
+    )
+
+
+def test_wrong_purpose_issuer_audience_rejected():
+    access = create_access_token(subject="u", role="Teacher")
+    mfa = create_mfa_token("u")
+    with pytest.raises(JWTError):
+        decode_token(access, purpose="mfa")  # access token as MFA credential
+    with pytest.raises(JWTError):
+        decode_token(mfa)  # MFA token as access credential (default purpose)
+    forged_iss = jwt.encode(
+        {
+            "sub": "u",
+            "role": "Super Admin",
+            "purpose": "access",
+            "iss": "someone-else",
+            "aud": settings.JWT_AUDIENCE,
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(JWTError):
+        decode_token(forged_iss)
+    forged_aud = jwt.encode(
+        {
+            "sub": "u",
+            "role": "Super Admin",
+            "purpose": "access",
+            "iss": settings.JWT_ISSUER,
+            "aud": "someone-else",
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(JWTError):
+        decode_token(forged_aud)
 
 
 def test_tampered_token_is_rejected():

@@ -1,7 +1,7 @@
 import secrets
 from typing import List, Optional, Union
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -110,6 +110,22 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "RS256"
     JWT_PRIVATE_KEY: Optional[str] = None
     JWT_PUBLIC_KEY: Optional[str] = None
+    # Expected token issuer/audience (validated on every decode; override per
+    # deployment so tokens can't be replayed across environments).
+    JWT_ISSUER: str = "erpcore-api"
+    JWT_AUDIENCE: str = "erpcore"
+
+    # Password policy (enforced identically on signup, self-service change,
+    # admin reset, and reset-confirm). 72 = bcrypt's byte limit.
+    PASSWORD_MIN_LENGTH: int = 8
+    PASSWORD_MAX_LENGTH: int = 72
+
+    # Require confirmed TOTP for School Admin / Super Admin logins. When no TOTP
+    # is enrolled, login returns requires_2fa_setup + an MFA token the client
+    # exchanges at /auth/2fa/setup (self-enrollment). OFF by default until the
+    # portals ship the enrollment UX (see docs/AUTHORIZATION.md); enable in
+    # production once they do.
+    REQUIRE_ADMIN_MFA: bool = False
 
     @property
     def jwt_private_key(self) -> str:
@@ -153,6 +169,15 @@ class Settings(BaseSettings):
     @property
     def require_rls(self) -> bool:
         return self.ENVIRONMENT.strip().lower() == "production"
+
+    @model_validator(mode="after")
+    def _production_guards(self):
+        if self.require_rls and self.JWT_ALGORITHM != "RS256":
+            raise ValueError(
+                "JWT_ALGORITHM must be RS256 in production — the HS256 fallback "
+                "(symmetric SECRET_KEY) is dev-only."
+            )
+        return self
 
     @property
     def app_database_uri(self) -> str:

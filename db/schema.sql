@@ -163,7 +163,8 @@ CREATE TABLE users (
     active_academic_year_id UUID,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    is_deleted BOOLEAN DEFAULT FALSE
+    is_deleted BOOLEAN DEFAULT FALSE,
+    token_version INTEGER NOT NULL DEFAULT 0
 );
 
 -- 3. Staff Management

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.limiter import limiter
-from app.core.security import get_password_hash
+from app.core.security import get_password_hash, validate_password_policy
 from app.crud.crud_audit import record_audit
 from app.db import preauth
 from app.models.school import School
@@ -67,8 +67,10 @@ async def signup_school(
         )
     if "@" not in email:
         raise HTTPException(status_code=400, detail="A valid admin email is required.")
-    if len(payload.admin_password or "") < 6:
-        raise HTTPException(status_code=400, detail="Admin password must be at least 6 characters.")
+    try:
+        validate_password_policy(payload.admin_password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     # --- uniqueness (subdomain is unique; user email is globally unique) ---
     # Lookups run through SECURITY DEFINER functions: strict fail-closed RLS

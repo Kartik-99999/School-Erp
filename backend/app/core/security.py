@@ -3,7 +3,21 @@ import string
 
 from passlib.context import CryptContext
 
+from app.core.config import settings
+
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+def validate_password_policy(password) -> str:
+    """Enforce the central password policy everywhere a password is set
+    (signup, self-service change, admin reset, reset-confirm). Returns the
+    password unchanged; raises ValueError otherwise (callers map to 400)."""
+    lo, hi = settings.PASSWORD_MIN_LENGTH, settings.PASSWORD_MAX_LENGTH
+    if not password or not (lo <= len(password) <= hi):
+        raise ValueError(f"Password must be between {lo} and {hi} characters.")
+    if len(password.encode("utf-8")) > 72:  # bcrypt hard limit (bytes, not chars)
+        raise ValueError("Password is too long (72-byte bcrypt limit).")
+    return password
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

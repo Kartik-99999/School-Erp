@@ -69,7 +69,7 @@ async def scope():
             rid = await ins(
                 "INSERT INTO roles (school_id, name) VALUES (CAST(:s AS uuid), :n) RETURNING id",
                 s=str(school),
-                n=rname if school == A else f"{rname}-B",
+                n=rname,
             )
             roles[(str(school), rname)] = str(rid)
 

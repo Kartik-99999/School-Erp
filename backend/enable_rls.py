@@ -83,7 +83,8 @@ FUNCTIONS = {
         CREATE OR REPLACE FUNCTION public.app_auth_lookup(p_identifier TEXT)
         RETURNS TABLE (user_id UUID, school_id UUID, email VARCHAR,
                        hashed_password VARCHAR, is_active BOOLEAN, is_deleted BOOLEAN,
-                       role_id UUID, role_name VARCHAR, tfa_enabled BOOLEAN)
+                       role_id UUID, role_name VARCHAR, tfa_enabled BOOLEAN,
+                       token_version INTEGER)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
           WITH candidates AS (
             SELECT usr.*, 0 AS rank FROM public.users usr
@@ -100,7 +101,8 @@ FUNCTIONS = {
                 AND st.is_deleted = FALSE AND usr.is_deleted = FALSE
           ), u AS (SELECT * FROM candidates ORDER BY rank LIMIT 1)
           SELECT u.id, u.school_id, u.email, u.hashed_password, u.is_active,
-                 u.is_deleted, u.role_id, r.name, COALESCE(tf.is_enabled, FALSE)
+                 u.is_deleted, u.role_id, r.name, COALESCE(tf.is_enabled, FALSE),
+                 COALESCE(u.token_version, 0)
           FROM u
           LEFT JOIN public.roles r ON r.id = u.role_id
           LEFT JOIN public.two_factor_secrets tf ON tf.user_id = u.id
@@ -110,10 +112,11 @@ FUNCTIONS = {
         CREATE OR REPLACE FUNCTION public.app_refresh_lookup(p_token_hash TEXT)
         RETURNS TABLE (token_id UUID, user_id UUID, school_id UUID, role_name VARCHAR,
                        email VARCHAR, is_active BOOLEAN, is_deleted BOOLEAN,
-                       expires_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ)
+                       expires_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
+                       token_version INTEGER)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
           SELECT rt.id, u.id, u.school_id, r.name, u.email, u.is_active, u.is_deleted,
-                 rt.expires_at, rt.revoked_at
+                 rt.expires_at, rt.revoked_at, COALESCE(u.token_version, 0)
           FROM public.refresh_tokens rt
           JOIN public.users u ON u.id = rt.user_id
           LEFT JOIN public.roles r ON r.id = u.role_id
@@ -138,9 +141,10 @@ FUNCTIONS = {
     "app_user_context": """
         CREATE OR REPLACE FUNCTION public.app_user_context(p_user_id UUID)
         RETURNS TABLE (school_id UUID, role_name VARCHAR, email VARCHAR,
-                       is_active BOOLEAN, is_deleted BOOLEAN)
+                       is_active BOOLEAN, is_deleted BOOLEAN, token_version INTEGER)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-          SELECT u.school_id, r.name, u.email, u.is_active, u.is_deleted
+          SELECT u.school_id, r.name, u.email, u.is_active, u.is_deleted,
+                 COALESCE(u.token_version, 0)
           FROM public.users u
           LEFT JOIN public.roles r ON r.id = u.role_id
           WHERE u.id = p_user_id
@@ -274,8 +278,19 @@ async def main():
             )
         )
 
-        # Pre-auth lookup functions (SECURITY DEFINER, app role only).
+        # Pre-auth lookup functions (SECURITY DEFINER, app role only). Dropped
+        # first: CREATE OR REPLACE cannot change a return type, and lookups
+        # legitimately gain columns (e.g. token_version).
+        signatures = {
+            "app_auth_lookup": "TEXT",
+            "app_refresh_lookup": "TEXT",
+            "app_reset_lookup": "TEXT",
+            "app_user_context": "UUID",
+            "app_email_taken": "TEXT",
+            "app_school_public": "TEXT",
+        }
         for name, ddl in FUNCTIONS.items():
+            await conn.execute(text(f"DROP FUNCTION IF EXISTS public.{name}({signatures[name]})"))
             await conn.execute(text(ddl))
             await conn.execute(text(f"REVOKE ALL ON FUNCTION public.{name} FROM PUBLIC"))
             await conn.execute(text(f"GRANT EXECUTE ON FUNCTION public.{name} TO {APP_ROLE}"))

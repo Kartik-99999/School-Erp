@@ -15,7 +15,7 @@ from app.api import deps
 from app.core.config import settings
 from app.core.jwt import create_access_token, create_mfa_token
 from app.core.limiter import limiter
-from app.core.security import get_password_hash, verify_password
+from app.core.security import get_password_hash, validate_password_policy, verify_password
 from app.crud.crud_audit import record_audit
 from app.db import preauth
 from app.models.auth_tokens import PasswordResetToken, RefreshToken
@@ -25,9 +25,53 @@ from app.utils.email import send_email
 
 RESET_TOKEN_TTL_MINUTES = 60
 
+# Refresh-reuse grace window: a rotated token replayed within this many seconds
+# is treated as a benign concurrent refresh (plain 401); later replays are
+# treated as token theft (whole family revoked + audited).
+REUSE_GRACE_SECONDS = 30
+
+# Fixed valid bcrypt hash (of a random secret nobody knows): login verifies the
+# password against it when the identifier is unknown, so unknown-user and
+# wrong-password responses cost the same ~100ms bcrypt — no timing oracle for
+# account enumeration.
+_DUMMY_HASH = "$2b$12$BU35es2PLIkCcoKkHzt3r.CRniGtaHI9BPwc3rpQL2.oDC5/o9Vta"
+
 
 def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _check_password_policy(password: Optional[str]) -> str:
+    """Central policy as an HTTP 400 (see app.core.security)."""
+    try:
+        return validate_password_policy(password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+async def _revoke_user_refresh_tokens(db: AsyncSession, user_id) -> None:
+    """Revoke every outstanding refresh token for a user (password change/reset,
+    2FA disable, reuse-detected theft). Committed by the caller."""
+    from sqlalchemy import update
+
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    )
+
+
+def _bump_token_version(user) -> None:
+    """Invalidate outstanding access tokens at next use (live `tv` check)."""
+    user.token_version = (user.token_version or 0) + 1
+
+
+async def _bump_token_version_for_id(db: AsyncSession, user_id) -> None:
+    """Same, when only the id is at hand (caller must have scoped the session)."""
+    user = (await db.execute(select(User).filter(User.id == user_id))).scalars().first()
+    if user:
+        _bump_token_version(user)
+        db.add(user)
 
 
 async def _new_refresh_token(db: AsyncSession, user_id) -> str:
@@ -79,7 +123,12 @@ async def _issue_login_tokens(db: AsyncSession, user, request: Request, role_nam
         )
         subdomain = school.subdomain if school else None
 
-    access_token = create_access_token(subject=user.id, role=role_name, school_id=user.school_id)
+    access_token = create_access_token(
+        subject=user.id,
+        role=role_name,
+        school_id=user.school_id,
+        token_version=user.token_version or 0,
+    )
     refresh_token = await _new_refresh_token(db, user.id)
 
     try:
@@ -149,6 +198,7 @@ async def reset_password(
     # Verify the requester is an Admin or Super Admin
     if token_data.role not in ["School Admin", "Super Admin"]:
         raise HTTPException(status_code=403, detail="Not authorized to reset passwords")
+    _check_password_policy(req.new_password)
 
     user_query = select(User).filter(User.id == req.user_id)
     if token_data.role == "School Admin":
@@ -161,7 +211,11 @@ async def reset_password(
         raise HTTPException(status_code=404, detail="User not found in your school")
 
     target_user.hashed_password = get_password_hash(req.new_password)
+    # A new secret kills every existing session: outstanding access tokens die
+    # at next use (tv bump) and refresh tokens are revoked now.
+    _bump_token_version(target_user)
     db.add(target_user)
+    await _revoke_user_refresh_tokens(db, target_user.id)
     await db.commit()
 
     return {"success": True, "message": "Password updated successfully"}
@@ -180,10 +234,11 @@ async def change_password(
     db: AsyncSession = Depends(deps.set_tenant_context_or_bypass),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
-    """Authenticated self-service password change: verify the current password, enforce a
-    minimum length, then store the new bcrypt hash."""
-    if len(req.new_password) < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters.")
+    """Authenticated self-service password change: verify the current password,
+    enforce the central policy, then store the new bcrypt hash. All other
+    sessions are revoked (the caller's own access token dies at next use too —
+    the client must re-login)."""
+    _check_password_policy(req.new_password)
     user = (
         (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
         .scalars()
@@ -198,7 +253,9 @@ async def change_password(
             status_code=400, detail="New password must be different from the current one."
         )
     user.hashed_password = get_password_hash(req.new_password)
+    _bump_token_version(user)
     db.add(user)
+    await _revoke_user_refresh_tokens(db, user.id)
     await db.commit()
     return {"success": True, "message": "Password changed successfully."}
 
@@ -214,7 +271,8 @@ async def login_access_token(
     # can no longer scan users/students/staff without tenant context (strict
     # fail-closed RLS), and no verified context exists yet on the login path.
     ident = await preauth.auth_lookup(db, form_data.username)
-    if not ident or not verify_password(form_data.password, ident["hashed_password"]):
+    candidate = ident["hashed_password"] if ident else _DUMMY_HASH
+    if not ident or not verify_password(form_data.password, candidate):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -260,6 +318,22 @@ async def login_access_token(
                 "token_type": "mfa",
             },
         )
+    # Privileged-account MFA: admins without enrolled TOTP can't get tokens —
+    # the MFA credential doubles as a self-enrollment ticket at /auth/2fa/setup
+    # (+ /enable), after which they log in through the normal challenge.
+    if (
+        settings.REQUIRE_ADMIN_MFA
+        and role_name in ("School Admin", "Super Admin")
+        and not ident["tfa_enabled"]
+    ):
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={
+                "requires_2fa_setup": True,
+                "mfa_token": create_mfa_token(ident["user_id"], ident["school_id"]),
+                "token_type": "mfa",
+            },
+        )
 
     user = (
         (
@@ -284,14 +358,43 @@ async def refresh_access_token(
     db: AsyncSession = Depends(deps.get_db),
 ) -> Any:
     """Exchange a valid refresh token for a new access token, rotating the refresh
-    token (the presented one is revoked). 401 if unknown / expired / revoked."""
+    token (the presented one is revoked). 401 if unknown / expired / revoked.
+
+    Reuse detection: presenting an already-rotated token signals either a
+    benign concurrent refresh (within the grace window → plain 401) or a
+    stolen token (outside it → the whole token family is revoked + audited).
+    """
     token_hash = _hash_token(req.refresh_token.strip())
     rt = await preauth.refresh_lookup(db, token_hash)
     now = datetime.now(timezone.utc)
     expires_at = rt["expires_at"] if rt else None
     if expires_at is not None and expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if not rt or rt["revoked_at"] is not None or expires_at < now:
+    if not rt or expires_at is None or expires_at < now:
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    if rt["revoked_at"] is not None:
+        revoked_at = rt["revoked_at"]
+        if revoked_at.tzinfo is None:
+            revoked_at = revoked_at.replace(tzinfo=timezone.utc)
+        if (now - revoked_at).total_seconds() > REUSE_GRACE_SECONDS:
+            # Outside the race window: treat as theft — burn the family.
+            role_name = rt["role_name"] or "Student"
+            await _scope_preauthed_session(db, rt["school_id"], role_name)
+            await _revoke_user_refresh_tokens(db, rt["user_id"])
+            await _bump_token_version_for_id(db, rt["user_id"])
+            await record_audit(
+                db,
+                action="auth.refresh_reuse_detected",
+                school_id=rt["school_id"],
+                actor_user_id=rt["user_id"],
+                actor_email=rt["email"],
+                actor_role=role_name,
+                entity_type="RefreshToken",
+                entity_id=rt["token_id"],
+                summary=f"Refresh-token reuse detected for {rt['email']}; all sessions revoked",
+                ip_address=request.client.host if request.client else None,
+            )
+            await db.commit()
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
     if rt["is_deleted"] or not rt["is_active"]:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
@@ -329,7 +432,10 @@ async def refresh_access_token(
         subdomain = school.subdomain if school else None
 
     access_token = create_access_token(
-        subject=rt["user_id"], role=role_name, school_id=rt["school_id"]
+        subject=rt["user_id"],
+        role=role_name,
+        school_id=rt["school_id"],
+        token_version=rt["token_version"],
     )
     return {
         "access_token": access_token,
@@ -444,8 +550,7 @@ async def reset_password_confirm(
     db: AsyncSession = Depends(deps.get_db),
 ) -> Any:
     """Public: complete a reset using the token from the email link."""
-    if not req.new_password or len(req.new_password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    _check_password_policy(req.new_password)
 
     token_hash = _hash_token(req.token.strip())
     info = await preauth.reset_lookup(db, token_hash)
@@ -481,9 +586,12 @@ async def reset_password_confirm(
         raise HTTPException(status_code=400, detail="This reset link is invalid or has expired.")
 
     user.hashed_password = get_password_hash(req.new_password)
+    # Reset = possible account recovery: kill every existing session.
+    _bump_token_version(user)
     reset.used_at = now
     db.add(user)
     db.add(reset)
+    await _revoke_user_refresh_tokens(db, user.id)
     await record_audit(
         db,
         action="auth.password_reset_completed",
