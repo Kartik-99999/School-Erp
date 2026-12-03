@@ -500,6 +500,17 @@ async def record_online_payment(
         text("SELECT set_config('app.current_tenant', :t, true)"), {"t": str(school.id)}
     )
 
+    # Serialize the racing callbacks (browser + webhook) for THIS order with a
+    # transaction-scoped advisory lock — released automatically at commit or
+    # rollback, so it can never leak. The intent row lock below covers orders
+    # with durable intents; this covers the legacy notes-only orders too, so
+    # concurrent settlers queue instead of colliding on the unique receipt
+    # index (whose loser's error translation is driver-fragile under races).
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"settle:{school.id}:{order_id}"},
+    )
+
     # Serialize the racing callbacks on the durable intent row.
     intent = (
         (
