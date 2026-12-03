@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # Concessions
@@ -70,7 +70,10 @@ class BulkGenerateDuesRequest(BaseModel):
 # Payments & Receipts
 class PaymentAllocation(BaseModel):
     fee_schedule_id: UUID
-    amount: Decimal
+    # Strictly positive: a zero/negative allocation would print a ₹0 receipt
+    # or (worse) un-credit dues via amount_paid arithmetic. The shared
+    # pipeline re-checks this server-side (defense in depth).
+    amount: Decimal = Field(gt=0)
 
 
 class OfflinePaymentCreate(BaseModel):
@@ -78,7 +81,7 @@ class OfflinePaymentCreate(BaseModel):
     payment_mode: str
     transaction_reference: Optional[str] = None
     remarks: Optional[str] = None
-    allocations: List[PaymentAllocation]
+    allocations: List[PaymentAllocation] = Field(min_length=1)
 
 
 class FeePaymentResponse(BaseModel):

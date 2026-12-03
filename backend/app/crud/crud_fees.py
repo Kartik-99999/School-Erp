@@ -268,6 +268,11 @@ class CRUDFeePayment(CRUDBase[FeeReceipt, dict, dict]):
             ):
                 raise ValueError("Invalid fee schedule in allocations.")
 
+            # Defense in depth (schemas already require gt=0): a zero or
+            # negative allocation would print a ₹0 receipt or un-credit dues,
+            # since the over-allocation guard below passes for negatives.
+            if alloc.amount <= 0:
+                raise ValueError("Allocation amounts must be positive.")
             remaining_due = sched.net_due_amount - sched.amount_paid
             if alloc.amount > remaining_due:
                 raise ValueError(

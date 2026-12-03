@@ -328,10 +328,11 @@ async def test_refund_reverses_dues_idempotently(pay, ac, owner_session, monkeyp
         headers={"X-Razorpay-Signature": "ok"},
     )
     assert r.status_code == 200, r.text
+    # Full refund (19999p == receipt total) reverses dues.
     refund_body = json.dumps(
         {
             "event": "refund.processed",
-            "payload": {"refund": {"entity": {"id": "rf_1", "payment_id": pid}}},
+            "payload": {"refund": {"entity": {"id": "rf_1", "payment_id": pid, "amount": 19999}}},
         }
     )
     url = f"{API}/fees/payments/online/webhook/{pay['school']}"
@@ -359,6 +360,66 @@ async def test_refund_reverses_dues_idempotently(pay, ac, owner_session, monkeyp
     )
     assert st == "Refunded"
     assert Decimal(sched["amount_paid"]) == Decimal("0") and sched["status"] == "Pending"
+
+
+async def test_refund_created_ignored_and_partial_leaves_dues(pay, ac, owner_session, monkeypatch):
+    """M3: refund.created never reverses (money hasn't moved); a partial
+    refund.processed is audit-logged for manual review, dues left intact."""
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    url = f"{API}/fees/payments/online/webhook/{pay['school']}"
+    r = await ac.post(
+        url,
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+    r = await ac.post(
+        url,
+        content=json.dumps(
+            {
+                "event": "refund.created",
+                "payload": {
+                    "refund": {"entity": {"id": "rf_c", "payment_id": pid, "amount": 19999}}
+                },
+            }
+        ),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200 and r.json()["status"] == "ignored", r.text
+    r = await ac.post(
+        url,
+        content=json.dumps(
+            {
+                "event": "refund.processed",
+                "payload": {"refund": {"entity": {"id": "rf_p", "payment_id": pid, "amount": 100}}},
+            }
+        ),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+    await owner_session.rollback()
+    row = (
+        (
+            await owner_session.execute(
+                text(
+                    "SELECT r.status, s.amount_paid FROM fee_receipts r"
+                    " JOIN fee_schedules s ON s.id = CAST(:i AS uuid)"
+                    " WHERE r.transaction_reference = :p"
+                ),
+                {"p": pid, "i": pay["schedules"]["s1"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    assert row["status"] == "Success" and Decimal(row["amount_paid"]) == Decimal("199.99")
+    n = (
+        await owner_session.execute(
+            text("SELECT count(*) FROM audit_logs WHERE action = 'fee.refund.partial_skipped'"),
+        )
+    ).scalar()
+    assert n == 1
 
 
 async def test_failed_payment_cannot_settle_later(pay, ac, owner_session, monkeypatch):
@@ -520,13 +581,24 @@ async def test_initiate_validates_allocations(pay, ac, monkeypatch):
     h = await _login(ac, pay["s1"])
     _mock_rzp(monkeypatch, notes=_notes(pay))
     base = {"student_id": pay["students"]["s1"]}
-    # No allocations.
+    # No allocations (schema-level 422).
     r = await ac.post(
         f"{API}/fees/payments/online/initiate",
         headers=h,
         json={**base, "amount": "199.99", "allocations": []},
     )
-    assert r.status_code == 400, r.text
+    assert r.status_code == 422, r.text
+    # Negative amount / allocation (H3).
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            **base,
+            "amount": "-5.00",
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "-5.00"}],
+        },
+    )
+    assert r.status_code == 422, r.text
     # Unknown schedule id.
     r = await ac.post(
         f"{API}/fees/payments/online/initiate",
@@ -641,6 +713,64 @@ async def test_reconcile_pending_and_expired(pay, ac, owner_session, monkeypatch
     await owner_session.commit()
     r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
     assert len(r.json()["data"]["expired"]) == 1
+
+
+async def test_reconcile_failure_leaves_no_phantom_receipt(pay, ac, owner_session, monkeypatch):
+    """H1: dues fully paid offline after initiate, then reconcile finds the
+    order paid at the gateway. The settle must fail cleanly (errors entry) —
+    no phantom receipt, no double-credited schedules."""
+    h = await _login(ac, pay["admin"])
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    # Dues change under the intent: an offline payment clears the schedule.
+    r = await ac.post(
+        f"{API}/fees/payments/offline",
+        headers=h,
+        json={
+            "student_id": pay["students"]["s1"],
+            "payment_mode": "Cash",
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '1 hour'"
+            " WHERE school_id = CAST(:s AS uuid)"
+        ),
+        {"s": pay["school"]},
+    )
+    await owner_session.commit()
+    pid = "pay_phantom1"
+    client = MagicMock()
+    client.utility.verify_webhook_signature = MagicMock(return_value=None)
+    client.order.fetch = MagicMock(
+        return_value={"id": "order_1", "notes": _notes(pay), "status": "paid"}
+    )
+    client.order.payments = MagicMock(return_value={"items": [{"id": pid, "status": "captured"}]})
+    client.payment.fetch = MagicMock(return_value={"status": "captured", "amount": 19999})
+    monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["data"]["errors"]) == 1
+    assert await _receipt_count(owner_session, pid) == 0
+    await owner_session.rollback()
+    paid = (
+        await owner_session.execute(
+            text("SELECT amount_paid FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+            {"i": pay["schedules"]["s1"]},
+        )
+    ).scalar()
+    assert paid == Decimal("199.99")  # offline payment only, settled once
 
 
 async def test_reconcile_settles_missed_webhook(pay, ac, owner_session, monkeypatch):

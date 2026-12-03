@@ -29,10 +29,14 @@ def get_client(key_id: str, key_secret: str) -> razorpay.Client:
 
 def inr_to_paise(amount) -> int:
     """Exact INR -> paise conversion. Accepts Decimal/int/str; rejects float input
-    outright (floats cannot represent money exactly)."""
+    outright (floats cannot represent money exactly), and rejects sub-paise
+    precision (>2dp) instead of silently rounding it."""
     if isinstance(amount, float):
         raise ValueError("Monetary amounts must not pass through float.")
-    return int((Decimal(str(amount)) * 100).to_integral_value())
+    dec = Decimal(str(amount))
+    if dec.as_tuple().exponent < -2:
+        raise ValueError(f"Monetary amounts carry at most 2 decimal places: {amount!r}.")
+    return int(dec * 100)
 
 
 def paise_to_inr(paise: int) -> Decimal:

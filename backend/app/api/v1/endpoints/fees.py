@@ -1,12 +1,12 @@
 import json
 import logging
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -429,9 +429,9 @@ async def record_offline_payment(
 
 
 class OnlinePaymentInitiate(BaseModel):
-    amount: Decimal
+    amount: Decimal = Field(gt=0)
     student_id: UUID
-    allocations: List[PaymentAllocation]
+    allocations: List[PaymentAllocation] = Field(min_length=1)
 
 
 class OnlinePaymentVerify(BaseModel):
@@ -488,17 +488,15 @@ async def record_online_payment(
             )
             for item in json.loads(intent_raw)
         ]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, InvalidOperation):
         raise HTTPException(status_code=400, detail="Order payment intent is malformed.")
     if not allocations:
         raise HTTPException(status_code=400, detail="Order has no fee allocations.")
 
     # Activate the tenant's RLS context (manual — no JWT on the webhook path). The
-    # after_begin hook re-applies it across process_payment's commit.
-    db.info["rls_tenant"] = str(school.id)
-    await db.execute(
-        text("SELECT set_config('app.current_tenant', :t, true)"), {"t": str(school.id)}
-    )
+    # after_begin hook re-applies it across process_payment's commit. Uses the
+    # shared helper so a bypass flag can never linger on this session.
+    await deps.apply_tenant_context(db, str(school.id))
 
     # Serialize the racing callbacks (browser + webhook) for THIS order with a
     # transaction-scoped advisory lock — released automatically at commit or
@@ -761,6 +759,7 @@ async def verify_online_payment(
 
 
 @router.post("/payments/online/webhook/{school_id}")
+@limiter.limit("60/minute")
 async def razorpay_webhook(
     school_id: UUID, request: Request, db: AsyncSession = Depends(deps.get_db)
 ):
@@ -808,9 +807,20 @@ async def razorpay_webhook(
             await _mark_intent(db, school.id, order_id, "failed")
         return {"status": "ok"}
 
-    if kind in ("refund.processed", "refund.created"):
+    if kind == "refund.created":
+        # Attempt-level signal (fires before money moves; refunds can fail
+        # afterwards) — acknowledge and wait for refund.processed.
+        return {"status": "ignored"}
+
+    if kind == "refund.processed":
         refund_entity = (payload_obj.get("refund") or {}).get("entity") or {}
-        await _record_refund(db, school, refund_entity.get("payment_id"), refund_entity.get("id"))
+        await _record_refund(
+            db,
+            school,
+            refund_entity.get("payment_id"),
+            refund_entity.get("id"),
+            refund_entity.get("amount"),
+        )
         return {"status": "ok"}
 
     if kind not in ("payment.captured", "order.paid"):
@@ -856,11 +866,23 @@ async def _mark_intent(db: AsyncSession, school_id, order_id: str, status: str) 
     await db.commit()
 
 
-async def _record_refund(db: AsyncSession, school: School, payment_id: str, refund_id: str) -> None:
+async def _record_refund(
+    db: AsyncSession,
+    school: School,
+    payment_id: str,
+    refund_id: str,
+    refund_amount_paise=None,
+) -> None:
     """Reverse a settled receipt after a Razorpay refund: dues are un-credited
     (schedules locked FOR UPDATE, ordered for deadlock safety) and the receipt
     is marked Refunded. Idempotent — an already-refunded receipt is a no-op.
-    Unknown payments are ignored (nothing of ours to reverse)."""
+    Unknown payments are ignored (nothing of ours to reverse).
+
+    Only a FULL refund reverses dues automatically: a partial (goodwill)
+    refund must not reopen the whole balance, so it is audit-logged for
+    manual adjustment instead. A missing amount is treated as unverifiable
+    and likewise only logged — real Razorpay events always carry it.
+    """
     if not payment_id:
         return
     receipt = (
@@ -876,6 +898,24 @@ async def _record_refund(db: AsyncSession, school: School, payment_id: str, refu
         .first()
     )
     if receipt is None or receipt.status == "Refunded":
+        return
+    try:
+        refunded_paise = int(refund_amount_paise)
+    except (TypeError, ValueError):
+        refunded_paise = None
+    if refunded_paise is None or refunded_paise < inr_to_paise(receipt.total_amount):
+        await record_audit(
+            db,
+            action="fee.refund.partial_skipped",
+            school_id=school.id,
+            entity_type="FeeReceipt",
+            entity_id=receipt.id,
+            summary=(
+                f"Refund {refund_id} ({refunded_paise}p) is partial/unverifiable for "
+                f"receipt {receipt.receipt_number} — dues left intact for manual review"
+            ),
+        )
+        await db.commit()
         return
     pays = (
         (
@@ -980,9 +1020,24 @@ async def reconcile_online_payments(
                 if not captured:
                     report["still_pending"].append(str(intent.id))
                     continue
-                receipt = await record_online_payment(
-                    db, school, intent.razorpay_order_id, captured["id"]
-                )
+                # Isolate this settle in a SAVEPOINT: record_online_payment
+                # flushes the receipt BEFORE every allocation validates, so a
+                # mid-settle failure (e.g. dues changed since initiate) must
+                # roll back THIS intent only. Without this, the loop's final
+                # commit would persist a phantom receipt with partial
+                # allocations. On success the recorder commits internally,
+                # which releases the savepoint (hence the is_active guards).
+                savepoint = await db.begin_nested()
+                try:
+                    receipt = await record_online_payment(
+                        db, school, intent.razorpay_order_id, captured["id"]
+                    )
+                except Exception:
+                    if savepoint.is_active:
+                        await savepoint.rollback()
+                    raise
+                if savepoint.is_active:
+                    await savepoint.commit()
                 report["settled"].append(
                     {"intent": str(intent.id), "receipt": receipt.receipt_number}
                 )

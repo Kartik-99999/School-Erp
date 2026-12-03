@@ -251,6 +251,19 @@ async def test_full_fee_lifecycle(fin, ac, owner_session):
         },
     )
     assert r.status_code == 400, r.text
+    # H3: negative allocations are rejected (schema 422) and dues are untouched.
+    r = await ac.post(
+        f"{API}/fees/payments/offline",
+        headers=h,
+        json={
+            "student_id": fin["student"],
+            "payment_mode": "Cash",
+            "allocations": [{"fee_schedule_id": sched, "amount": "-10.00"}],
+        },
+    )
+    assert r.status_code == 422, r.text
+    dues = (await ac.get(f"{API}/fees/dues", headers=h)).json()["data"]
+    assert Decimal(dues[0]["amount_paid"]) == Decimal("0")
     # 4. Offline cash payment settles it exactly.
     r = await ac.post(
         f"{API}/fees/payments/offline",
@@ -287,3 +300,46 @@ async def test_full_fee_lifecycle(fin, ac, owner_session):
         )
     ).scalar()
     assert n >= 1
+
+
+async def test_process_payment_rejects_negative_server_side(fin, ac, owner_session):
+    """H3 defense-in-depth: even past schema validation (model_construct),
+    the shared pipeline refuses zero/negative allocations."""
+    from uuid import UUID
+
+    import pytest as _pt
+
+    from app.crud.crud_fees import crud_fee_payment
+    from app.schemas.fees import OfflinePaymentCreate, PaymentAllocation
+
+    h = await _admin(ac, fin)
+    r = await ac.post(f"{API}/fees/heads", headers=h, json={"name": "Direct"})
+    head = r.json()["data"]["id"]
+    r = await ac.post(
+        f"{API}/fees/structures",
+        headers=h,
+        json={
+            "fee_head_id": head,
+            "class_id": fin["class"],
+            "academic_year_id": fin["ay"],
+            "amount": "100.00",
+            "frequency": "One-time",
+        },
+    )
+    assert r.status_code == 200, r.text
+    await ac.post(
+        f"{API}/fees/dues/generate",
+        headers=h,
+        json={"class_id": fin["class"], "academic_year_id": fin["ay"], "due_date": "2026-05-10"},
+    )
+    sched = (await ac.get(f"{API}/fees/dues", headers=h)).json()["data"][0]["id"]
+    bad = OfflinePaymentCreate.model_construct(
+        student_id=UUID(fin["student"]),
+        payment_mode="Cash",
+        allocations=[
+            PaymentAllocation.model_construct(fee_schedule_id=UUID(sched), amount=Decimal("-1.00"))
+        ],
+    )
+    with _pt.raises(ValueError, match="positive"):
+        await crud_fee_payment.process_payment(owner_session, UUID(fin["school"]), bad, None)
+    await owner_session.rollback()

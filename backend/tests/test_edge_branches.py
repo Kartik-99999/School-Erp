@@ -490,3 +490,115 @@ async def test_rls_verify_mocked(monkeypatch):
     assert await rls_verify._script_main() == 1
     monkeypatch.setattr(rls_verify, "verify_app_connection", AsyncMock())
     assert await rls_verify._script_main() == 0
+
+
+async def test_admin_cannot_reset_peer_admin_password(edge, ac, owner_session):
+    """M4: a School Admin resetting a peer admin is a silent takeover — 403.
+    Resetting a non-admin still works."""
+    from app.core.security import get_password_hash
+
+    s = owner_session
+    suf = uuid.uuid4().hex[:8]
+    school = (
+        await s.execute(
+            text("SELECT id FROM schools WHERE subdomain = :s"),
+            {"s": f"edge-{edge['school'][:8]}"},
+        )
+    ).scalar()
+    if school is None:  # fall back: resolve via the admin's email domain tag
+        school = (
+            await s.execute(
+                text("SELECT school_id FROM users WHERE email = :e"), {"e": edge["admin"]}
+            )
+        ).scalar()
+    r_admin = (
+        await s.execute(
+            text("SELECT id FROM roles WHERE school_id = :s AND name = 'School Admin'"),
+            {"s": school},
+        )
+    ).scalar()
+    r_stu = (
+        await s.execute(
+            text("INSERT INTO roles (school_id, name) VALUES (:s, 'Student') RETURNING id"),
+            {"s": school},
+        )
+    ).scalar()
+    peer = (
+        await s.execute(
+            text(
+                "INSERT INTO users (school_id, email, hashed_password, role_id)"
+                " VALUES (:s, :e, :p, :r) RETURNING id"
+            ),
+            {
+                "s": school,
+                "e": f"peer-{suf}@x.com",
+                "p": get_password_hash("Peer!Pass1"),
+                "r": r_admin,
+            },
+        )
+    ).scalar()
+    stu = (
+        await s.execute(
+            text(
+                "INSERT INTO users (school_id, email, hashed_password, role_id)"
+                " VALUES (:s, :e, :p, :r) RETURNING id"
+            ),
+            {
+                "s": school,
+                "e": f"stu-{suf}@x.com",
+                "p": get_password_hash("Stu!Pass12"),
+                "r": r_stu,
+            },
+        )
+    ).scalar()
+    await s.commit()
+    try:
+        r = await ac.post(
+            f"{API}/auth/login",
+            data={"username": edge["admin"], "password": "Edge!Pass1"},
+        )
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        r = await ac.post(
+            f"{API}/auth/reset-password",
+            headers=h,
+            json={"user_id": str(peer), "new_password": "N3w!PeerPass"},
+        )
+        assert r.status_code == 403, r.text
+        # Peer can still log in with the OLD password (untouched).
+        r = await ac.post(
+            f"{API}/auth/login",
+            data={"username": f"peer-{suf}@x.com", "password": "Peer!Pass1"},
+        )
+        assert r.status_code == 200, r.text
+        # Non-admin reset still works.
+        r = await ac.post(
+            f"{API}/auth/reset-password",
+            headers=h,
+            json={"user_id": str(stu), "new_password": "N3w!StuPass"},
+        )
+        assert r.status_code == 200, r.text
+    finally:
+        await s.execute(
+            text("DELETE FROM refresh_tokens WHERE user_id IN (:a, :b)"),
+            {"a": peer, "b": stu},
+        )
+        await s.execute(text("DELETE FROM users WHERE id IN (:a, :b)"), {"a": peer, "b": stu})
+        await s.execute(text("DELETE FROM roles WHERE id = :r"), {"r": r_stu})
+        await s.execute(text("DELETE FROM audit_logs WHERE school_id = :s"), {"s": school})
+        await s.commit()
+
+
+async def test_inr_to_paise_rejects_sub_paise():
+    """L3: >2dp amounts raise instead of silently rounding."""
+    from decimal import Decimal
+
+    import pytest as _pt
+
+    from app.utils import razorpay as rz
+
+    assert rz.inr_to_paise("10.00") == 1000
+    assert rz.inr_to_paise(Decimal("0.01")) == 1
+    with _pt.raises(ValueError, match="2 decimal places"):
+        rz.inr_to_paise("10.005")
+    with _pt.raises(ValueError, match="2 decimal places"):
+        rz.inr_to_paise(Decimal("1.234"))

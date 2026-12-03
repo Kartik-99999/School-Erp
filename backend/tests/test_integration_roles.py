@@ -580,8 +580,10 @@ async def test_admin_and_accountant_surface(tenant, app_client):
 # 3. Negative — scoping/role gates that MUST hold today
 # --------------------------------------------------------------------------- #
 async def test_wrong_school_code_rejected(tenant, app_client):
+    # Generic 401 (M1): a distinct status would be a password oracle.
     r = await _login(app_client, tenant["creds"]["Student"], code="someother")
-    assert r.status_code == 403, r.text
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"] == "Incorrect email or password"
 
 
 async def test_parent_cannot_read_other_child(tenant, app_client):
