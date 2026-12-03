@@ -1,0 +1,87 @@
+# ERPCore Implementation Tracker
+
+Autonomous production-engineering mission. Baseline commit: `fcae297`
+(`fix: pre-landing review fixes`). Ratings: audited 7.5/10 → target 9.3+/10.
+
+Status values: NOT STARTED / IN PROGRESS / IMPLEMENTED BUT NOT VERIFIED /
+IMPLEMENTED AND VERIFIED / BLOCKED.
+
+## Phase 0 baseline (verified 2026-12-04, macOS arm64)
+
+| Check | Result |
+|---|---|
+| Backend install (Python 3.14, unpinned reqs) | PASS |
+| Backend pytest (DB-less) | 143 pass, **1 FAIL** (`test_2fa_routes_registered`: `_IncludedRouter` has no `path` on FastAPI 0.165) |
+| Backend RLS tests (local PG15 + `educore_app`) | 3 pass |
+| Ruff | PASS |
+| Black | **FAIL** — 5 files would reformat (fees, exams, attendance, transport, payroll endpoints) |
+| isort | PASS |
+| Frontend `tsc --noEmit` (Node 24) | PASS |
+| Frontend vitest | 15 pass |
+| Frontend `next build` (Node 24) | **FAIL** — SWC binary fails to load under Next 14.1.3 |
+| Mobile `npm ci` + `tsc --noEmit` | PASS |
+| DB init (`db/schema.sql` + 13 scripts + `enable_rls.py`) | PASS |
+| Backend Docker build | **FAIL** — `python:3.9-slim-bullseye` apt repos 404 (Debian 11 EOL) |
+| Frontend Docker build | **FAIL** — `COPY --from=builder /app/public` (no `public/` dir) |
+| `npm audit` (frontend) | **21 vulns: 14 high, 3 critical** (next, next-auth, zod, postcss, …) |
+| `pip-audit` (backend) | 3 vulns in `ecdsa` + `python-jose` (no fixed release listed) |
+| Secret scan (keys, tokens, secret files) | PASS — clean |
+
+## Goal status
+
+| Goal | Phase | Status | Evidence |
+|---|---|---|---|
+| Phase 0 baseline | 0 | IMPLEMENTED AND VERIFIED | This file; commands in §Baseline |
+| G01 deps | 1 | NOT STARTED | |
+| G02 tenant isolation | 1 | NOT STARTED | |
+| G03 authorization audit | 1 | NOT STARTED | |
+| G04 auth/session | 1 | NOT STARTED | |
+| G05 encryption | 1 | NOT STARTED | |
+| G06 file storage | 1 | NOT STARTED | |
+| G07 audit logging | 1 | NOT STARTED | |
+| G08 payments | 2 | NOT STARTED | |
+| G09 migrations | 3 | NOT STARTED | |
+| G10 maintainability | 3 | NOT STARTED | |
+| G11 background jobs | 3 | NOT STARTED | |
+| G12 frontend quality | 4 | NOT STARTED | |
+| G13 mobile readiness | 4 | NOT STARTED | |
+| G14 CI | 5 | NOT STARTED | |
+| G15 testing | 5 | NOT STARTED | |
+| G16 review | 5 | NOT STARTED | |
+| G17 deploy | 6 | NOT STARTED | |
+| G18 observability | 6 | NOT STARTED | |
+| G19 performance | 6 | NOT STARTED | |
+| G20 privacy | 7 | NOT STARTED | |
+| G21 completeness | 7 | NOT STARTED | |
+| G22 docs | 7 | NOT STARTED | |
+
+## Agents & skills used
+
+| Agent/skill | Task | Contribution |
+|---|---|---|
+| (inline, Muse Spark) | Phase 0 baseline | All baseline checks above |
+
+## Baseline reproduction
+
+```bash
+cd backend
+/opt/homebrew/bin/python3.14 -m venv .venv
+.venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+PYTHONPATH=. .venv/bin/python -m pytest            # 143 pass, 1 fail
+.venv/bin/ruff check app tests *.py                # pass
+.venv/bin/black --check app tests *.py             # 5 files fail
+.venv/bin/isort --check-only app tests *.py        # pass
+
+cd ../frontend
+npx tsc --noEmit                                   # pass
+npm test                                           # 15 pass
+npm run build                                      # FAIL (SWC load error)
+
+cd ../mobile
+npm ci && npx tsc --noEmit                         # pass
+
+# DB bring-up (needs local Postgres 15):
+psql -U postgres -c "CREATE DATABASE school_erp_baseline;"
+psql -U postgres -d school_erp_baseline -f db/schema.sql
+cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # pass
+```
