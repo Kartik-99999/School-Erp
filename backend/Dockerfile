@@ -35,6 +35,8 @@ USER appuser
 # gunicorn process manager + uvicorn (ASGI/async) workers. Tune count via WEB_CONCURRENCY.
 ENV PORT=8000 WEB_CONCURRENCY=4
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').getcode()==200 else 1)"
+# /readyz (not /health): traffic only flows once the DB answers AND the schema is at
+# the Alembic head, so freshly deployed containers wait for migrations.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/readyz')); raise SystemExit(0 if d.get('ready') else 1)"
 CMD ["sh", "-c", "exec gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w ${WEB_CONCURRENCY} -b 0.0.0.0:${PORT} --timeout 120 --graceful-timeout 30 --keep-alive 5 --access-logfile - --error-logfile -"]
