@@ -218,7 +218,7 @@ async def test_2fa_end_to_end(test_user, owner_session, monkeypatch):
                 )
             ).scalar()
             assert raw != secret
-            assert raw.startswith("gAAAAA")  # Fernet token marker
+            assert raw.split("$")[-1].startswith("gAAAAA")  # versioned Fernet token
 
             # 4. Login now returns a 2FA challenge, not tokens.
             r = await _login(ac, email, password)

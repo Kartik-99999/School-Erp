@@ -98,7 +98,12 @@ class Settings(BaseSettings):
 
     # Fernet key for encrypting PII (Aadhaar/APAAR/PEN) at rest. Blank => store plaintext
     # (dev). Generate: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Format: "<kid>:<fernet-b64>" (e.g. "v1:...") or a bare key (kid "v0").
+    # REQUIRED in production (startup fails without it). See app/core/crypto.py.
     PII_ENCRYPTION_KEY: Optional[str] = None
+    # Previous key during rotation (same format): reads fall back to it while
+    # stored values are re-encrypted. Remove after reencrypt_pii.py --apply.
+    PII_ENCRYPTION_KEY_PREVIOUS: Optional[str] = None
 
     # Label shown in authenticator apps when enrolling 2FA (the otpauth:// issuer).
     TOTP_ISSUER: str = "Educore School ERP"

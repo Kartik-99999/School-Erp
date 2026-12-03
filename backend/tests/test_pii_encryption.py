@@ -86,12 +86,12 @@ async def test_pii_encrypted_at_rest_and_decrypts(owner_session, monkeypatch):
         await s.execute(text("SELECT aadhaar_no FROM students WHERE id = :i"), {"i": student.id})
     ).scalar()
     assert raw_aadhaar != "123456789012"
-    assert raw_aadhaar.startswith("gAAAAA")  # Fernet token marker
+    assert raw_aadhaar.split("$")[-1].startswith("gAAAAA")  # versioned Fernet
     raw_parent = (
         await s.execute(text("SELECT father_aadhaar FROM parents WHERE id = :i"), {"i": parent.id})
     ).scalar()
     assert raw_parent != "111122223333"
-    assert raw_parent.startswith("gAAAAA")
+    assert raw_parent.split("$")[-1].startswith("gAAAAA")
 
     # 2. The ORM transparently decrypts on read.
     await s.refresh(student)

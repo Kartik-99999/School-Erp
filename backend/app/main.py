@@ -20,8 +20,15 @@ async def lifespan(app: FastAPI):
     provably enforced on the app's own DB connection (non-owner role, RLS +
     policies on every tenant table). Elsewhere, best-effort warn so drift is
     visible in dev/CI without breaking DB-less runs."""
+    from app.core.crypto import validate_encryption_config
     from app.db.rls_verify import verify_app_connection
 
+    try:
+        validate_encryption_config()
+    except Exception as e:  # noqa: BLE001 — startup gate: fail or warn by env
+        if settings.require_rls:
+            raise RuntimeError(f"Refusing to start: {e}")
+        logger.warning("Encryption config check did not pass (non-production): %s", e)
     try:
         await asyncio.wait_for(verify_app_connection(), timeout=10)
         logger.info("RLS enforcement verified at startup.")

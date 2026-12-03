@@ -221,7 +221,7 @@ async def test_school_secret_encrypted_at_rest_and_client_built(owner_session, m
             )
         ).scalar()
         assert raw != "super-secret-value"
-        assert raw.startswith("gAAAAA")  # Fernet ciphertext
+        assert raw.split("$")[-1].startswith("gAAAAA")  # versioned Fernet token
         await s.refresh(school)
         assert school.razorpay_key_secret == "super-secret-value"  # ORM decrypts
         import razorpay
