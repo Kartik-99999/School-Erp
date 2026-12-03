@@ -103,17 +103,22 @@ async def get_current_active_user(
     db: AsyncSession = Depends(set_tenant_context_or_bypass),
     token_data: TokenData = Depends(get_current_user_token_data),
 ) -> User:
+    # Defense-in-depth: get_current_user_token_data (a required upstream Depends)
+    # already validated the UUID, liveness, role, school, and token version via
+    # the narrow pre-auth lookup, so these guards cannot fire through any real
+    # request — they exist only to fail closed if this Depends is ever wired
+    # without the token-data predecessor.
     try:
         user_uuid = UUID(token_data.user_id)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError):  # pragma: no cover — UUID checked upstream
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid user identity"
         )
     result = await db.execute(select(User).filter(User.id == user_uuid))
     user = result.scalars().first()
-    if not user:
+    if not user:  # pragma: no cover — liveness checked upstream
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if not user.is_active or user.is_deleted:
+    if not user.is_active or user.is_deleted:  # pragma: no cover — ditto
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Inactive user")
     return user
 

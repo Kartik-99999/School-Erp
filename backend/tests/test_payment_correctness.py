@@ -408,6 +408,241 @@ async def test_failed_payment_cannot_settle_later(pay, ac, owner_session, monkey
     assert st == "failed"
 
 
+async def test_webhook_ignored_garbage_and_missing_fields(pay, ac, monkeypatch):
+    url = f"{API}/fees/payments/online/webhook/{pay['school']}"
+    _mock_rzp(monkeypatch, notes=_notes(pay))
+    # Unhandled event kinds are acked (no Razorpay retry storm).
+    r = await ac.post(
+        url,
+        content=json.dumps({"event": "order.created", "payload": {}}),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200 and r.json()["status"] == "ignored", r.text
+    # Garbage body.
+    r = await ac.post(url, content="not-json{{", headers={"X-Razorpay-Signature": "ok"})
+    assert r.status_code == 400, r.text
+    # Missing order/payment fields (valid signature, empty entity).
+    r = await ac.post(
+        url,
+        content=json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": {}}}}),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 400, r.text
+
+
+async def test_webhook_rejects_malformed_intents(pay, ac, owner_session, monkeypatch):
+    url = f"{API}/fees/payments/online/webhook/{pay['school']}"
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    # Order notes missing the intent.
+    _mock_rzp(monkeypatch, notes={"school_id": pay["school"]}, payment_amount=19999)
+    r = await ac.post(
+        url,
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 400, r.text
+    # Order notes stamped for a DIFFERENT school.
+    other = str(uuid.uuid4())
+    _mock_rzp(
+        monkeypatch,
+        notes={"school_id": other, "student_id": pay["students"]["s1"], "intent": "[]"},
+        payment_amount=19999,
+    )
+    r = await ac.post(
+        url,
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 400, r.text
+    assert await _receipt_count(owner_session, pid) == 0
+
+
+async def test_initiate_failure_marks_intent_failed(pay, ac, owner_session, monkeypatch):
+    from unittest.mock import MagicMock
+
+    h = await _login(ac, pay["s1"])
+    client = MagicMock()
+    client.order.create = MagicMock(side_effect=Exception("gateway down"))
+    monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 502, r.text
+    await owner_session.rollback()
+    st = (
+        await owner_session.execute(
+            text(
+                "SELECT status FROM payment_intents WHERE school_id = CAST(:s AS uuid)"
+                " ORDER BY created_at DESC LIMIT 1"
+            ),
+            {"s": pay["school"]},
+        )
+    ).scalar()
+    assert st == "failed"
+
+
+async def test_verify_signature_mismatch_and_refund_unknown(pay, ac, owner_session, monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.utility.verify_payment_signature = MagicMock(side_effect=Exception("bad"))
+    monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    h = await _login(ac, pay["s1"])
+    r = await ac.post(
+        f"{API}/fees/payments/online/verify",
+        headers=h,
+        json={"razorpay_order_id": "o", "razorpay_payment_id": "p", "razorpay_signature": "bad"},
+    )
+    assert r.status_code == 400, r.text
+    # Refund for an unknown payment: acknowledged, nothing reversed.
+    _mock_rzp(monkeypatch, notes=_notes(pay))
+    body = json.dumps(
+        {
+            "event": "refund.processed",
+            "payload": {"refund": {"entity": {"id": "rf_x", "payment_id": "pay_unknown"}}},
+        }
+    )
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=body,
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+
+
+async def test_initiate_validates_allocations(pay, ac, monkeypatch):
+    h = await _login(ac, pay["s1"])
+    _mock_rzp(monkeypatch, notes=_notes(pay))
+    base = {"student_id": pay["students"]["s1"]}
+    # No allocations.
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={**base, "amount": "199.99", "allocations": []},
+    )
+    assert r.status_code == 400, r.text
+    # Unknown schedule id.
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            **base,
+            "amount": "199.99",
+            "allocations": [{"fee_schedule_id": str(uuid.uuid4()), "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 400, r.text
+    # Allocations must sum to the amount.
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            **base,
+            "amount": "199.99",
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "1.00"}],
+        },
+    )
+    assert r.status_code == 400, r.text
+    # s1 may not initiate a payment against s2's dues.
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "student_id": pay["students"]["s2"],
+            "amount": "199.99",
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s2"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 403, r.text
+
+
+async def test_reconcile_handles_broken_and_orphan_intents(pay, ac, owner_session, monkeypatch):
+    from unittest.mock import MagicMock
+
+    h = await _login(ac, pay["admin"])
+    # Orphan intent (never reached the gateway) -> expired, no gateway call.
+    await owner_session.execute(
+        text(
+            "INSERT INTO payment_intents (school_id, student_id, amount_paise, allocations,"
+            " status) VALUES (CAST(:s AS uuid), CAST(:st AS uuid), 1000,"
+            " '[]', 'pending')"
+        ),
+        {"s": pay["school"], "st": pay["students"]["s1"]},
+    )
+    await owner_session.commit()
+    client = MagicMock()
+    client.order.create = MagicMock(return_value={"id": "order_9", "status": "created"})
+    client.order.fetch = MagicMock(side_effect=Exception("gateway timeout"))
+    monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    # Age both intents past the 15-minute reconcile cutoff.
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '1 hour'"
+            " WHERE school_id = CAST(:s AS uuid) AND status IN ('pending','created')"
+        ),
+        {"s": pay["school"]},
+    )
+    await owner_session.commit()
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert len(data["expired"]) == 1  # the orphan
+    assert len(data["errors"]) == 1  # gateway timeout on order_9, run not aborted
+
+
+async def test_reconcile_pending_and_expired(pay, ac, owner_session, monkeypatch):
+    h = await _login(ac, pay["admin"])
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999, order_status="attempted")
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    # Unpaid + recent -> still pending; unpaid + ancient -> expired.
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '1 hour'"
+            " WHERE razorpay_order_id = 'order_1' AND school_id = CAST(:s AS uuid)"
+        ),
+        {"s": pay["school"]},
+    )
+    await owner_session.commit()
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["data"]["still_pending"]) == 1
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '2 days'"
+            " WHERE razorpay_order_id = 'order_1' AND school_id = CAST(:s AS uuid)"
+        ),
+        {"s": pay["school"]},
+    )
+    await owner_session.commit()
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert len(r.json()["data"]["expired"]) == 1
+
+
 async def test_reconcile_settles_missed_webhook(pay, ac, owner_session, monkeypatch):
     h = await _login(ac, pay["admin"])
     pid = f"pay_{uuid.uuid4().hex[:10]}"
