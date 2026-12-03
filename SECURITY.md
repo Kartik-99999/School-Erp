@@ -40,8 +40,12 @@ availability is welcome.
   dedicated non-owner role, and production refuses to start unless RLS is
   provably enforced — queries cannot cross the boundary even if application
   code is wrong.
-- **Authentication** — JWT (RS256, asymmetric) issued on login; passwords hashed
-  with bcrypt. Optional **two-factor authentication**.
+- **Authentication** — JWT (RS256, asymmetric) issued on login, with
+  purpose/issuer/audience claims and live session validation (deactivation,
+  role/school change, password reset invalidate outstanding tokens); atomic
+  refresh-token rotation with reuse detection; passwords hashed with bcrypt
+  under a central policy. Optional **two-factor authentication** (TOTP +
+  recovery codes); `REQUIRE_ADMIN_MFA` can mandate it for admin roles.
 - **Authorization** — role-based access control across six roles (Super Admin,
   School Admin, Teacher, Student, Parent, Accountant), enforced per endpoint.
 - **Transport** — HTTPS everywhere; wildcard TLS terminated at Caddy; secure,

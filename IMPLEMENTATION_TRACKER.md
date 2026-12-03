@@ -53,7 +53,7 @@ IMPLEMENTED AND VERIFIED / BLOCKED.
 | G19 performance | 6 | NOT STARTED | |
 | G20 privacy | 7 | NOT STARTED | |
 | G21 completeness | 7 | NOT STARTED | |
-| G22 docs | 7 | NOT STARTED | |
+| G22 docs | 7 | IMPLEMENTED AND VERIFIED | README/CONTRIBUTING updated to Python 3.12 + Node 24 + Alembic + full env table + current CI gates; CHANGELOG Unreleased covers G01–G09/G14/G15/G17/G18; SECURITY auth model + TESTING backend conventions corrected; both .env.examples verified current. |
 
 ## G01 residual advisories (documented justification, 2026-12-04)
 

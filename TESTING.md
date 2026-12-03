@@ -4,10 +4,16 @@ Every change to behaviour should ship with a test that would fail if that behavi
 
 ## Backend (FastAPI)
 
-- Framework: pytest
+- Framework: pytest (218 tests; see `backend/tests/`). Most tests are DB-backed
+  integration tests and skip cleanly when Postgres is unreachable; CI always
+  runs them against a real `postgres:15` service.
 - Run: `cd backend && PYTHONPATH=. ./venv/bin/python -m pytest`
-- Tests live in `backend/tests/` (`test_*.py`). They run without a database by default; CI runs the
-  DB-backed ones (row-level security, payments) against a real Postgres.
+- Coverage (greenlet-aware config in `pyproject.toml`, required because the
+  async engine hops greenlets): append `--cov=app --cov-report=term-missing`.
+  All 9 critical auth/payment modules hold ≥85%.
+- Conventions: one fixture per file builds its own school + users and deletes
+  them in teardown; Razorpay is fully mocked (no production payments possible);
+  never print secrets or real PII in tests.
 
 ## Frontend (Next.js)
 
