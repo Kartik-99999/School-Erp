@@ -27,9 +27,7 @@ from app.utils.twilio import send_whatsapp_if_enabled
 router = APIRouter()
 
 # Register PDF template
-pdf_module.TEMPLATES[
-    "attendance_register.html"
-] = """
+pdf_module.TEMPLATES["attendance_register.html"] = """
 <html>
 <head>
     <style>

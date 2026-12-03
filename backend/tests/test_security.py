@@ -21,3 +21,20 @@ def test_generate_random_password_length_and_charset():
 
 def test_generate_random_password_is_random():
     assert generate_random_password() != generate_random_password()
+
+
+def test_production_refuses_owner_db_fallback(monkeypatch):
+    """In production there is no silent fallback to the RLS-bypassing owner
+    connection: missing APP_DB_* credentials fail fast instead of running
+    unisolated. (Non-production keeps the owner fallback for dev/CI.)"""
+    import pytest
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "APP_DB_USER", None)
+    monkeypatch.setattr(settings, "APP_DB_PASSWORD", None)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    with pytest.raises(RuntimeError, match="APP_DB_USER"):
+        settings.app_database_uri
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    assert settings.app_database_uri == settings.async_database_uri  # owner fallback off-prod

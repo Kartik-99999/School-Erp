@@ -131,23 +131,36 @@ async def owner_session():
 
 @pytest_asyncio.fixture
 async def test_user(owner_session):
-    """Provision a throwaway role + user; clean up (cascade) afterwards."""
+    """Provision a throwaway tenant (school + role + user); clean up afterwards.
+
+    The user is a proper tenant member: school-less non-admin accounts are
+    rejected at login by design (no RLS scope can be derived for them).
+    """
     from app.core.security import get_password_hash
+    from app.models.school import School
     from app.models.users import Role, User
 
     s = owner_session
-    email = f"2fatest-{uuid.uuid4().hex[:8]}@example.com"
+    slug = f"2fa-{uuid.uuid4().hex[:8]}"
+    email = f"2fatest-{slug}@example.com"
     password = "Sup3rSecret!"
-    role = Role(name="2FA Test Role", permissions={})
+    school = School(name=f"2FA {slug}", subdomain=slug, status="Trial")
+    s.add(school)
+    await s.flush()
+    role = Role(school_id=school.id, name="School Admin", permissions={"all": True})
     s.add(role)
     await s.flush()
     role_id = role.id
     user = User(
-        email=email, hashed_password=get_password_hash(password), role_id=role_id, is_active=True
+        school_id=school.id,
+        email=email,
+        hashed_password=get_password_hash(password),
+        role_id=role_id,
+        is_active=True,
     )
     s.add(user)
     await s.commit()
-    uid = user.id
+    uid, sid = user.id, school.id
 
     yield {"email": email, "password": password, "id": uid}
 
@@ -155,6 +168,7 @@ async def test_user(owner_session):
     await s.execute(text("DELETE FROM audit_logs WHERE actor_email = :e"), {"e": email})
     await s.execute(text("DELETE FROM users WHERE id = :i"), {"i": uid})
     await s.execute(text("DELETE FROM roles WHERE id = :r"), {"r": role_id})
+    await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": sid})
     await s.commit()
 
 

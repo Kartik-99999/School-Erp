@@ -58,8 +58,28 @@ async def get_user_school_id(token_data: TokenData = Depends(get_current_user_to
     return token_data.school_id
 
 
-async def get_current_active_user(
+async def set_tenant_context_or_bypass(
     db: AsyncSession = Depends(get_db),
+    token_data: TokenData = Depends(get_current_user_token_data),
+):
+    """RLS scoping for endpoints that serve BOTH tenant users and the platform
+    Super Admin (e.g. admin password reset, 2FA management).
+
+    Tenant tokens scope to their school; Super-Admin tokens (no school) set the
+    request-scoped bypass. Anything else is rejected — a tenant endpoint must
+    never run query code with no RLS context at all.
+    """
+    if token_data.school_id:
+        return await apply_tenant_context(db, token_data.school_id)
+    if token_data.role == "Super Admin":
+        return await apply_bypass_context(db)
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN, detail="No tenant assigned to this user"
+    )
+
+
+async def get_current_active_user(
+    db: AsyncSession = Depends(set_tenant_context_or_bypass),
     token_data: TokenData = Depends(get_current_user_token_data),
 ) -> User:
     try:
@@ -89,11 +109,10 @@ def require_roles(allowed_roles: list[str]):
     return role_checker
 
 
-async def set_tenant_context(
-    db: AsyncSession = Depends(get_db), school_id: str = Depends(get_current_tenant_id)
-):
-    """
-    Activate the tenant's RLS context on the DB session.
+async def apply_tenant_context(db: AsyncSession, school_id) -> AsyncSession:
+    """Activate a tenant's RLS context on the DB session from a SERVER-DERIVED
+    school id (verified JWT claim, newly inserted school, or HMAC-verified
+    webhook path — never raw client input).
 
     Sets ``app.current_tenant`` for the current transaction (and clears any bypass
     flag, so a tenant request can never inherit a Super-Admin bypass). The value is
@@ -122,3 +141,26 @@ async def set_tenant_context(
         {"tenant": tenant},
     )
     return db
+
+
+async def apply_bypass_context(db: AsyncSession) -> AsyncSession:
+    """Set the request-scoped Super-Admin RLS bypass. Call ONLY after verifying
+    a platform Super-Admin credential (access JWT role claim, or a refresh/MFA
+    token whose resolved role is Super Admin). Clears any tenant context so the
+    two can never mix. ``SET LOCAL`` dies with the transaction; ``session.info``
+    re-applies it per-transaction within this request only.
+    """
+    from sqlalchemy import text
+
+    db.info["rls_bypass"] = True
+    db.info.pop("rls_tenant", None)
+    await db.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
+    return db
+
+
+async def set_tenant_context(
+    db: AsyncSession = Depends(get_db), school_id: str = Depends(get_current_tenant_id)
+):
+    """Dependency version of :func:`apply_tenant_context` for tenant-only
+    endpoints (403 when the token carries no school)."""
+    return await apply_tenant_context(db, school_id)

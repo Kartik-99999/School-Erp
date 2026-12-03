@@ -41,17 +41,10 @@ def require_super_admin(token_data: deps.TokenData = Depends(deps.get_current_us
 async def get_super_admin_db(
     db: AsyncSession = Depends(deps.get_db), _=Depends(require_super_admin)
 ):
-    from sqlalchemy import text
-
-    # Platform Super Admin works across tenants: set the RLS bypass flag the
-    # tenant_isolation policy honors (works whether the app connects as the owner
-    # or the non-owner app role). Stashed on session.info so the after_begin
-    # listener re-applies it to every transaction in this request (the app commits
-    # mid-request); SET LOCAL is transaction-scoped so it can't leak via the pool.
-    db.info["rls_bypass"] = True
-    db.info.pop("rls_tenant", None)
-    await db.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
-    return db
+    # Platform Super Admin works across tenants: set the request-scoped RLS
+    # bypass the tenant_isolation policy honors (works whether the app connects
+    # as the owner or the non-owner app role).
+    return await deps.apply_bypass_context(db)
 
 
 # --- SCHOOL MANAGEMENT ---

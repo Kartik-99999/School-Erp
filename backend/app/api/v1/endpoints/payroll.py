@@ -80,9 +80,7 @@ async def create_salary_structure(
 # In-memory template registration for payslip
 import app.utils.pdf as pdf_module
 
-pdf_module.TEMPLATES[
-    "payslip.html"
-] = """
+pdf_module.TEMPLATES["payslip.html"] = """
 <html>
 <head>
     <style>

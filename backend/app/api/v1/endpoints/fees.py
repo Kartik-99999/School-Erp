@@ -687,6 +687,11 @@ async def razorpay_webhook(
     200 once recorded; 400 on bad signature / malformed event (no retry); 5xx on a transient
     internal error (Razorpay retries). Idempotent — a duplicate, or one racing the browser
     verify, is a no-op."""
+    # Scope to the path school BEFORE loading it: strict RLS hides the schools
+    # table without context. This pre-HMAC scoping is safe — it only confines
+    # this request's own reads to that one school, nothing is returned before
+    # the signature verifies, and no writes happen until after.
+    await deps.apply_tenant_context(db, school_id)
     school = await _load_school(db, school_id)
     if (
         not school
@@ -825,9 +830,7 @@ async def get_receipts(
 
 
 # Register Receipt PDF Template
-pdf_module.TEMPLATES[
-    "fee_receipt.html"
-] = """
+pdf_module.TEMPLATES["fee_receipt.html"] = """
 <html>
 <head>
     <style>

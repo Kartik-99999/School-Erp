@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
 
+    # Deployment environment: development | staging | production. Production
+    # refuses to start unless RLS is provably enforced (dedicated non-owner
+    # APP_DB_* role + policies on every tenant table — see app.main lifespan).
+    ENVIRONMENT: str = "development"
+
     # Generated per-process if not supplied via environment. Set SECRET_KEY in
     # the environment / .env to keep issued tokens valid across restarts.
     SECRET_KEY: str = secrets.token_urlsafe(48)
@@ -146,12 +151,26 @@ class Settings(BaseSettings):
         )
 
     @property
+    def require_rls(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == "production"
+
+    @property
     def app_database_uri(self) -> str:
-        """Connection the running app uses. Falls back to the owner connection
-        unless APP_DB_USER/APP_DB_PASSWORD are set (then RLS is enforced)."""
+        """Connection the running app uses. Uses the dedicated non-owner role
+        when APP_DB_USER/APP_DB_PASSWORD are set (then RLS is enforced).
+
+        In production there is deliberately NO silent fallback to the owner
+        connection (which bypasses RLS): misconfiguration fails fast instead
+        of running unisolated."""
         if self.APP_DB_USER and self.APP_DB_PASSWORD:
             return self._with_ssl(
                 f"postgresql+asyncpg://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+            )
+        if self.require_rls:
+            raise RuntimeError(
+                "APP_DB_USER/APP_DB_PASSWORD are required in production — running as "
+                "the database owner would bypass Row-Level Security. Run enable_rls.py "
+                "and configure the dedicated app role."
             )
         return self.async_database_uri
 

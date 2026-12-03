@@ -179,9 +179,7 @@ async def get_route_students(
 
 
 # Register Manifest Template
-pdf_module.TEMPLATES[
-    "route_manifest.html"
-] = """
+pdf_module.TEMPLATES["route_manifest.html"] = """
 <html>
 <head>
     <style>

@@ -1,18 +1,17 @@
 import re
+import uuid
 from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
 from app.api import deps
 from app.core.limiter import limiter
 from app.core.security import get_password_hash
 from app.crud.crud_audit import record_audit
-from app.crud.crud_school import crud_school
+from app.db import preauth
 from app.models.school import School
 from app.models.setup import AcademicYear
 from app.models.users import Role, User
@@ -72,31 +71,28 @@ async def signup_school(
         raise HTTPException(status_code=400, detail="Admin password must be at least 6 characters.")
 
     # --- uniqueness (subdomain is unique; user email is globally unique) ---
-    if await crud_school.get_by_subdomain(db, subdomain=subdomain):
+    # Lookups run through SECURITY DEFINER functions: strict fail-closed RLS
+    # hides the schools/users tables until a context exists, and signup (public)
+    # has none yet.
+    if await preauth.school_public(db, subdomain=subdomain):
         raise HTTPException(status_code=409, detail="That subdomain is already taken.")
-    if (await db.execute(select(User).filter(User.email == email))).scalars().first():
+    if await preauth.email_taken(db, email):
         raise HTTPException(status_code=409, detail="An account with that email already exists.")
 
     try:
-        # 1. School
+        # 1. School. The id is minted up front so the session can be scoped to
+        # the new tenant BEFORE the insert — the strict schools policy only
+        # permits inserting the school matching the current context.
         school = School(
+            id=uuid.uuid4(),
             name=payload.school_name.strip(),
             subdomain=subdomain,
             status="Trial",
             contact_email=email,
         )
+        await deps.apply_tenant_context(db, school.id)
         db.add(school)
-        await db.flush()  # populate school.id
-
-        # Scope the rest of this request to the new tenant so the strict RLS
-        # policies (e.g. on academic_years) permit the seed inserts below (and any
-        # post-commit refresh, via the after_begin listener reading session.info).
-        # The signup route is public, so no tenant context exists until now.
-        db.info["rls_tenant"] = str(school.id)
-        await db.execute(
-            text("SELECT set_config('app.current_tenant', :t, true)"),
-            {"t": str(school.id)},
-        )
+        await db.flush()
 
         # 2. Seed default roles; keep the admin role to attach the first user.
         admin_role = None
@@ -175,19 +171,19 @@ async def lookup_school(
     deleted subdomains. No authentication — only non-sensitive public fields
     are returned.
     """
-    school = await crud_school.get_by_subdomain(db, subdomain=subdomain.strip().lower())
+    school = await preauth.school_public(db, subdomain.strip().lower())
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     return APIResponse(
         success=True,
         data={
-            "id": str(school.id),
-            "name": school.name,
-            "logo_url": school.logo_url,
-            "subdomain": school.subdomain,
-            "status": school.status,
+            "id": str(school["id"]),
+            "name": school["name"],
+            "logo_url": school["logo_url"],
+            "subdomain": school["subdomain"],
+            "status": school["status"],
             # Board (CBSE/ICSE/State) — public, non-sensitive; shown on the login page
             # so a school's portal identifies the institution, not just the domain.
-            "board_affiliation": school.board_affiliation,
+            "board_affiliation": school["board_affiliation"],
         },
     )

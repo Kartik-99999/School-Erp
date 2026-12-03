@@ -9,9 +9,11 @@ Enrollment/management (authenticated, under /auth/2fa):
 Login step-2 (public, holds the short-lived MFA token from /auth/login):
   POST   /verify   -> exchange mfa_token + a TOTP/recovery code for access+refresh tokens
 
-The tables have no school_id, so they carry no RLS policy (like refresh tokens) and are
-reachable on the pre-context login path. Available to any authenticated user; primarily
-intended for admin/staff accounts.
+Refresh/reset/2FA tables carry no school_id; their RLS policies scope rows to the
+token owner's tenant (via users) with a Super-Admin bypass. Step-2 resolves the
+verified MFA subject's context through a SECURITY DEFINER lookup, then scopes
+the session before reading secrets. Available to any authenticated user;
+primarily intended for admin/staff accounts.
 """
 
 from datetime import datetime, timezone
@@ -24,13 +26,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
-from app.api.v1.endpoints.auth import _issue_login_tokens
+from app.api.v1.endpoints.auth import _issue_login_tokens, _scope_preauthed_session
 from app.core import twofa
 from app.core.config import settings
-from app.core.jwt import verify_mfa_token
+from app.core.jwt import verify_mfa_token_payload
 from app.core.limiter import limiter
 from app.core.security import verify_password
 from app.crud.crud_audit import record_audit
+from app.db import preauth
 from app.models.two_factor import TwoFactorRecoveryCode, TwoFactorSecret
 from app.models.users import User
 from app.schemas.two_factor import (
@@ -210,12 +213,26 @@ async def two_factor_verify_login(
     invalid_session = HTTPException(
         status_code=401, detail="Invalid or expired MFA session. Please sign in again."
     )
-    user_id = verify_mfa_token(payload.mfa_token)
-    if not user_id:
+    mfa = verify_mfa_token_payload(payload.mfa_token)
+    if not mfa or not mfa.get("sub"):
         raise invalid_session
     try:
-        user_uuid = UUID(str(user_id))
+        user_uuid = UUID(str(mfa["sub"]))
     except (ValueError, TypeError):
+        raise invalid_session
+
+    # Resolve the verified subject's CURRENT context (strict RLS hides users
+    # without it) and scope the session before reading any secrets.
+    ctx = await preauth.user_context(db, user_uuid)
+    if not ctx or ctx["is_deleted"] or not ctx["is_active"]:
+        raise invalid_session
+    if (mfa.get("school_id") or None) != (str(ctx["school_id"]) if ctx["school_id"] else None):
+        # Account moved tenants (or was re-provisioned) between step 1 and step 2.
+        raise invalid_session
+    role_name = ctx["role_name"] or "Student"
+    try:
+        await _scope_preauthed_session(db, ctx["school_id"], role_name)
+    except HTTPException:
         raise invalid_session
 
     user = (
@@ -229,7 +246,7 @@ async def two_factor_verify_login(
     tfa = await _get_secret(db, user.id)
     if not tfa or not tfa.is_enabled:
         # 2FA was disabled between step 1 and step 2 — nothing to verify; issue tokens.
-        return await _issue_login_tokens(db, user, request)
+        return await _issue_login_tokens(db, user, request, role_name)
 
     code = (payload.code or "").strip()
     used_recovery = False
@@ -254,7 +271,7 @@ async def two_factor_verify_login(
         db.add(rc)  # persisted by the commit inside _issue_login_tokens
         used_recovery = True
 
-    tokens = await _issue_login_tokens(db, user, request)
+    tokens = await _issue_login_tokens(db, user, request, role_name)
     if used_recovery:
         tokens["recovery_code_used"] = True
     return tokens

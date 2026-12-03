@@ -1,3 +1,7 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -7,10 +11,32 @@ from slowapi.middleware import SlowAPIMiddleware
 from app.core.config import settings
 from app.core.limiter import limiter
 
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup gate: in production, refuse to serve unless tenant isolation is
+    provably enforced on the app's own DB connection (non-owner role, RLS +
+    policies on every tenant table). Elsewhere, best-effort warn so drift is
+    visible in dev/CI without breaking DB-less runs."""
+    from app.db.rls_verify import verify_app_connection
+
+    try:
+        await asyncio.wait_for(verify_app_connection(), timeout=10)
+        logger.info("RLS enforcement verified at startup.")
+    except Exception as e:  # noqa: BLE001 — startup gate: fail or warn by env
+        if settings.require_rls:
+            raise RuntimeError(f"Refusing to start: tenant isolation NOT enforced ({e})")
+        logger.warning("RLS startup check did not pass (non-production, continuing): %s", e)
+    yield
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    lifespan=lifespan,
 )
 
 # Rate limiting (slowapi): per-endpoint @limiter.limit decorators + a 429 handler.

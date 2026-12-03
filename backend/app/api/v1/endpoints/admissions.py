@@ -3,15 +3,15 @@ from typing import Any, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.limiter import limiter
 from app.crud.crud_admissions import crud_enquiry
 from app.crud.crud_audit import record_audit
-from app.crud.crud_school import crud_school
 from app.crud.crud_student import crud_student
+from app.db import preauth
 from app.models.setup import AcademicYear, ClassModel
 from app.models.users import User
 from app.schemas.admissions import (
@@ -34,20 +34,17 @@ async def create_public_enquiry(
     enquiry_in: EnquiryPublicCreate,
     db: AsyncSession = Depends(deps.get_db),
 ) -> Any:
-    school = await crud_school.get_by_subdomain(db, subdomain=school_slug)
+    # Public route (no auth/tenant context): resolve the school through the
+    # SECURITY DEFINER lookup (strict RLS hides the schools table), then scope
+    # this request to it so the admissions_enquiries policy permits the insert.
+    # The slug only ever scopes this request's own insert — nothing is read back.
+    school = await preauth.school_public(db, school_slug)
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
-
-    # Public route (no auth/tenant context): scope this request to the target school
-    # so the strict RLS policy on admissions_enquiries permits the insert (and the
-    # post-commit ORM refresh — via the after_begin listener reading session.info).
-    db.info["rls_tenant"] = str(school.id)
-    await db.execute(
-        text("SELECT set_config('app.current_tenant', :t, true)"), {"t": str(school.id)}
-    )
+    await deps.apply_tenant_context(db, school["id"])
 
     enquiry_data = EnquiryCreate(**enquiry_in.model_dump(), stage="Enquiry Received")
-    enquiry = await crud_enquiry.create(db, obj_in=enquiry_data, school_id=school.id)
+    enquiry = await crud_enquiry.create(db, obj_in=enquiry_data, school_id=school["id"])
     return APIResponse(success=True, data=enquiry, message="Enquiry submitted successfully")
 
 

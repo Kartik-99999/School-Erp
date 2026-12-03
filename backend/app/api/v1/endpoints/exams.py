@@ -257,9 +257,7 @@ async def get_results(
 
 
 # Register Report Card PDF Template
-pdf_module.TEMPLATES[
-    "report_card.html"
-] = """
+pdf_module.TEMPLATES["report_card.html"] = """
 <html>
 <head>
     <style>

@@ -556,11 +556,14 @@ CREATE TABLE hostel_allocations (
 -- RLS policies and the non-owner application role are installed by
 -- backend/enable_rls.py -- run it after this schema and the create_*/migrate_*
 -- scripts. That script is the single source of truth: it dynamically covers
--- EVERY table with a school_id column with a fail-closed `tenant_isolation`
--- policy (permissive only on the identity/login tables: users, roles, students,
--- staff, audit_logs), keyed on the `app.current_tenant` GUC with an
--- `app.bypass_rls` escape for the platform Super Admin. Keeping the policy DDL
--- in one place avoids the schema/DB drift this hardcoded block used to cause.
+-- EVERY table with a school_id column with a STRICT fail-closed
+-- `tenant_isolation` policy keyed on the `app.current_tenant` GUC, with an
+-- `app.bypass_rls` escape for the platform Super Admin. The pre-auth paths
+-- (login/signup/reset) resolve identity through SECURITY DEFINER `app_*`
+-- lookup functions instead of direct table reads. It also covers the tables
+-- without school_id (schools, token/2FA tables, subscription_plans) and makes
+-- audit_logs append-only for the app role. Keeping the policy DDL in one
+-- place avoids the schema/DB drift this hardcoded block used to cause.
 -- See SECURITY.md (security model) and enable_rls.py.
 
 -- ==========================================

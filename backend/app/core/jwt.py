@@ -42,15 +42,23 @@ def create_access_token(
     )
 
 
-def create_mfa_token(subject: Union[str, Any]) -> str:
+def create_mfa_token(subject: Union[str, Any], school_id: Union[str, Any] = None) -> str:
     """Issue a short-lived token proving step-1 (password) succeeded but 2FA is still
-    pending. Carries ``purpose='mfa'`` so it can never be used as an access token."""
+    pending. Carries ``purpose='mfa'`` so it can never be used as an access token,
+    plus the step-1 school so step-2 can cross-check the account didn't move tenants."""
     expire = datetime.utcnow() + timedelta(minutes=MFA_TOKEN_EXPIRE_MINUTES)
-    return _sign({"exp": expire, "sub": str(subject), "purpose": "mfa"})
+    return _sign(
+        {
+            "exp": expire,
+            "sub": str(subject),
+            "purpose": "mfa",
+            "school_id": str(school_id) if school_id else None,
+        }
+    )
 
 
-def verify_mfa_token(token: str) -> Optional[str]:
-    """Return the subject (user id) from a valid MFA token, else ``None`` (expired,
+def verify_mfa_token_payload(token: str) -> Optional[dict]:
+    """Return the full payload of a valid MFA token, else ``None`` (expired,
     tampered, wrong algorithm, or not an MFA-purpose token)."""
     try:
         payload = decode_token(token)
@@ -58,4 +66,10 @@ def verify_mfa_token(token: str) -> Optional[str]:
         return None
     if payload.get("purpose") != "mfa":
         return None
-    return payload.get("sub")
+    return payload
+
+
+def verify_mfa_token(token: str) -> Optional[str]:
+    """Return the subject (user id) from a valid MFA token, else ``None``."""
+    payload = verify_mfa_token_payload(token)
+    return payload.get("sub") if payload else None
