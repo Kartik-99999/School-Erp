@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Nightly logical backup: pg_dump (custom format) -> AES-256 encrypt -> Object Storage (rclone).
 #
-# Oracle Always Free self-hosted Postgres has NO point-in-time recovery, so THESE NIGHTLY DUMPS
+# Self-hosted Postgres has NO point-in-time recovery, so THESE NIGHTLY DUMPS
 # ARE THE DISASTER-RECOVERY PLAN. Restore (see the deployment runbook, kept outside this repo):
 #   rclone copy "$BACKUP_RCLONE_REMOTE/<file>.enc" /tmp/ && \
 #   openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/<file>.enc -pass "pass:$BACKUP_ENCRYPTION_PASSPHRASE" \
@@ -10,8 +10,8 @@
 # Run from deploy/ with the stack env loaded, e.g. via cron:
 #   0 2 * * *  cd /opt/school-erp/deploy && set -a && . ./.env && set +a && ./backup/pg_backup.sh >> /var/log/erp-backup.log 2>&1
 #
-# Default backend = Oracle Object Storage (Always Free 10 GB, same tenancy, $0) via an rclone
-# S3-compatible remote. AWS S3 is an alternative — just point BACKUP_RCLONE_REMOTE at an s3 remote.
+# Default backend = AWS S3 via an rclone remote (same region as the VM). Any S3-compatible
+# remote works — just point BACKUP_RCLONE_REMOTE at it.
 set -euo pipefail
 
 : "${POSTGRES_USER:?set POSTGRES_USER}"

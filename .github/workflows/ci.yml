@@ -6,8 +6,8 @@ on:
 
 jobs:
   backend:
-    name: Backend (lint + tests)
-    runs-on: ubuntu-latest
+    name: Backend (lint + tests + scans)
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:15
@@ -40,12 +40,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.9"
+          # Supported runtime, aligned with local dev (.venv312) and Docker.
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-dev.txt
-      - name: Install dependencies
+      - name: Install dependencies (locked)
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
@@ -59,6 +60,8 @@ jobs:
         run: black --check app tests *.py
       - name: isort (import order)
         run: isort --check-only app tests *.py
+      - name: pip-audit (dependency CVEs)
+        run: pip-audit -r requirements.txt -r requirements-dev.txt
       - name: Set up database (schema + scripts + RLS)
         run: |
           psql "postgresql://postgres:postgres@localhost:5432/school_erp" -v ON_ERROR_STOP=1 -f ../db/schema.sql
@@ -76,13 +79,28 @@ jobs:
           python migrate_whatsapp_optional.py
           python migrate_fee_options.py
           python migrate_resources.py
+          python migrate_token_version.py
+          python migrate_storage_keys.py
+          python migrate_audit_request_id.py
+          python migrate_payment_intents.py
+          python migrate_pii_encryption.py
           python enable_rls.py
+      - name: Verify RLS enforcement (startup gate)
+        run: python -m app.db.rls_verify
+        env:
+          APP_DB_USER: educore_app
+          APP_DB_PASSWORD: educore_app
       - name: Pytest (incl. DB-backed RLS + payment tests)
-        run: pytest
+        run: pytest --cov=app --cov-report=xml --cov-report=term
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
 
   frontend:
-    name: Frontend (type check + tests)
-    runs-on: ubuntu-latest
+    name: Frontend (type check + tests + build + audit)
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -90,7 +108,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # jsdom 31 (vitest's DOM) needs Node ^22.22.2 or >= 24.15.
+          # Aligned with local dev and the production Dockerfile.
           node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
@@ -100,3 +118,63 @@ jobs:
         run: npx tsc --noEmit
       - name: Unit tests (vitest)
         run: npm test
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: https://api.erpcore.tech/api/v1
+          NEXT_PUBLIC_BASE_DOMAIN: erpcore.tech
+      - name: npm audit (report; non-gating)
+        # Informational: remaining high/criticals require a breaking Next 16
+        # major or are dev-only (justified in IMPLEMENTATION_TRACKER.md).
+        # Dependabot files update PRs; this log shows the current state.
+        run: npm audit --audit-level=high || true
+
+  mobile:
+    name: Mobile (type check + audit)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: npm audit (report; non-gating)
+        # Informational (highs are dev-CLI/bundler-only; see tracker).
+        run: npm audit --audit-level=high || true
+
+  docker:
+    name: Docker builds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: false
+          tags: erp-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          push: false
+          tags: erp-frontend:ci
+          build-args: |
+            NEXT_PUBLIC_API_URL=https://api.erpcore.tech/api/v1
+            NEXT_PUBLIC_BASE_DOMAIN=erpcore.tech
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,30 @@
+fastapi>=0.100.0
+uvicorn[standard]>=0.22.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+email-validator>=2.0.0
+httpx>=0.24.0
+greenlet>=3.0.0
+SQLAlchemy>=2.0.0
+asyncpg>=0.28.0
+alembic>=1.11.0
+# PyJWT (maintained) replaced unmaintained python-jose, whose ecdsa dependency
+# carries unpatched CVEs (see pip-audit baseline 2026-12-04).
+PyJWT>=2.8.0
+cryptography>=41.0.0
+passlib[bcrypt]>=1.7.4
+# passlib 1.7.4 is incompatible with bcrypt >=4 (backend self-test raises
+# "password cannot be longer than 72 bytes" + missing __about__). Pin <4 until
+# we migrate off passlib. See CI failure on bcrypt 4.x.
+bcrypt>=3.2.0,<4.0
+python-multipart>=0.0.6
+cloudinary>=1.39.0
+razorpay>=1.4.1
+twilio>=8.0.0
+pandas>=2.0.0
+Jinja2>=3.1.2
+WeasyPrint>=60.1
+slowapi>=0.1.9
+redis>=5.0          # shared rate-limit store (slowapi/limits) for multi-replica deploys
+gunicorn>=21.2.0    # production process manager; runs uvicorn workers (see backend/Dockerfile)
+pyotp>=2.9.0,<3.0   # TOTP for two-factor auth (pure-Python; no native deps)

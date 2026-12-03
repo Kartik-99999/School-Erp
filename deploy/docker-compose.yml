@@ -1,4 +1,4 @@
-# Production stack for Oracle Cloud Always Free (ARM A1). Only `caddy` publishes 80/443;
+# Production stack (AWS EC2, ap-south-1). Only `caddy` publishes 80/443;
 # every other service talks over the internal Docker network by name. Secrets/config come from
 # the gitignored deploy/.env (copy from .env.example). Bring up from deploy/:  docker compose up -d
 name: school-erp

@@ -1,17 +1,16 @@
 # syntax=docker/dockerfile:1
 # Backend (FastAPI, async) — gunicorn + uvicorn workers, non-root.
-# python:3.9-slim-bullseye is multi-arch, so this builds natively on ARM64 (Oracle Cloud A1/Ampere);
-# the WeasyPrint libs below resolve on arm64 too. Cross-build from x86: docker buildx --platform linux/arm64.
+# python:3.12-slim-bookworm is multi-arch (ARM64/x86) and matches CI + local dev.
 # Build context = repo ROOT (the image needs backend/ AND db/schema.sql for the bring-up job):
 #   docker build -f backend/Dockerfile -t <registry>/erp-backend:<tag> .
-FROM python:3.9-slim-bullseye
+FROM python:3.12-slim-bookworm
 
 # WeasyPrint (PDF receipts / report cards) renders via Pango/cairo/gdk-pixbuf at runtime.
 # Without these the app still boots (WeasyPrint is imported lazily and fails closed -> PDF
-# endpoints 503); install them so PDFs work. Names are for Debian 11 (bullseye).
+# endpoints 503); install them so PDFs work. Names are for Debian 12 (bookworm).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf2.0-0 \
-        libffi7 shared-mime-info fonts-dejavu-core \
+        libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 \
+        libffi8 shared-mime-info fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \

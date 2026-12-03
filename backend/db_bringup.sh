@@ -36,6 +36,11 @@ python migrate_razorpay_per_tenant.py
 python migrate_whatsapp_optional.py
 python migrate_fee_options.py
 python migrate_resources.py
+python migrate_token_version.py
+python migrate_storage_keys.py
+python migrate_audit_request_id.py
+python migrate_payment_intents.py
+python migrate_pii_encryption.py
 
 echo "==> [4/4] enable_rls.py (LAST — RLS policies + non-owner app role)"
 python enable_rls.py

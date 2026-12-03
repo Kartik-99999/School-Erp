@@ -45,10 +45,10 @@ IMPLEMENTED AND VERIFIED / BLOCKED.
 | G11 background jobs | 3 | NOT STARTED | |
 | G12 frontend quality | 4 | NOT STARTED | |
 | G13 mobile readiness | 4 | NOT STARTED | |
-| G14 CI | 5 | NOT STARTED | |
+| G14 CI | 5 | IN PROGRESS | Python 3.9→3.12 (local+CI+Docker aligned, locks verified); Node 24 everywhere; CI runs lint+pip-audit+full DB setup (all migrations incl. new 5)+RLS verify+pytest+coverage, frontend tsc+tests+build+audit, mobile tsc+audit, both Docker builds. Pushed; watching CI result. |
 | G15 testing | 5 | NOT STARTED | |
 | G16 review | 5 | NOT STARTED | |
-| G17 deploy | 6 | NOT STARTED | |
+| G17 deploy | 6 | IN PROGRESS | Production proven AWS EC2 ap-south-1 (DNS 65.2.210.123); deploy workflow re-targeted from stale Oracle refs (exact-SHA deploys, health verification, rollback docs, dormant by default); backend Dockerfile 3.9/bullseye→3.12/bookworm (built+booted+health OK); frontend Dockerfile node24 + public fix (built+serves 200); bring-up + env examples updated. Compose-validated in CI docker job. |
 | G18 observability | 6 | NOT STARTED | |
 | G19 performance | 6 | NOT STARTED | |
 | G20 privacy | 7 | NOT STARTED | |

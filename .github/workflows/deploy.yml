@@ -1,0 +1,95 @@
+# Continuous Deployment to the production VM (AWS EC2, ap-south-1) over SSH.
+#
+# Runs after CI succeeds on main, SSHes to the VM, resets to the EXACT
+# CI-verified commit SHA (never a moving ref), rebuilds the images, runs the DB
+# bring-up ONLY when schema/migrations changed, verifies health, then rolls the
+# stack. No cloud SDK needed.
+#
+# Repo SECRETS required:
+#   DEPLOY_HOST       public IP / hostname of the production VM
+#   DEPLOY_SSH_USER   deploy user (e.g. ubuntu)
+#   DEPLOY_SSH_KEY    private SSH key (PEM) for that user
+# The app secrets live ONLY in /opt/school-erp/deploy/.env on the VM (never in GitHub).
+#
+# Rollback: SSH to the VM and run (replace SHA with the previous good deploy,
+# printed as PREV_SHA in every deploy log):
+#   cd /opt/school-erp && git fetch --all --prune && git reset --hard <SHA> \
+#     && cd deploy && docker compose build && docker compose up -d
+name: Deploy (production)
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Auto-deploy stays DORMANT (job skipped, not failed) until you set repo variable
+    # DEPLOY_ENABLED=true — do that once the VM + DEPLOY_* SSH secrets exist.
+    # Manual 'Run workflow' (workflow_dispatch) always works regardless.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_ENABLED == 'true') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+
+      - name: Detect DB-affecting changes
+        id: dbchanges
+        run: |
+          if git diff --name-only HEAD~1 HEAD \
+             | grep -qE '^(db/schema\.sql|backend/(migrate_|create_).*\.py|backend/enable_rls\.py|backend/apply_schema\.py|backend/db_bringup\.sh)$'; then
+            echo "migrate=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "migrate=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_SSH_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: MIGRATE,DEPLOY_SHA
+          script: |
+            set -euo pipefail
+            export MIGRATE="${{ steps.dbchanges.outputs.migrate }}"
+            export DEPLOY_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+            cd /opt/school-erp
+            echo "PREV_SHA=$(git rev-parse HEAD) (rollback: git reset --hard <this> && rebuild)"
+            git fetch --all --prune
+            git reset --hard "$DEPLOY_SHA"
+            cd deploy
+            docker compose build
+            # Bring up data services first so migrations have a DB.
+            docker compose up -d postgres pgbouncer redis
+            if [ "$MIGRATE" = "true" ]; then
+              echo "schema/migrations changed -> running DB bring-up (enable_rls.py runs last)"
+              docker compose --profile migrate run --rm migrate
+            fi
+            # Roll the app + edge (new images; restart picks up the new revision).
+            docker compose up -d
+            # Deployment verification: every service healthy before we call it done.
+            for svc in backend frontend postgres redis; do
+              cid=$(docker compose ps -q "$svc" | head -1)
+              for i in $(seq 1 24); do
+                st=$(docker inspect --format '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo none)
+                [ "$st" = "healthy" ] && break
+                [ "$st" = "none" ] && break
+                sleep 5
+              done
+              echo "$svc health: $st"
+              [ "$st" = "unhealthy" ] && exit 1
+            done
+            curl -fsS http://127.0.0.1:8000/health
+            docker image prune -f
