@@ -55,36 +55,16 @@ jobs:
         # \n-escaped PEMs to the job env (read by app/core/config.py).
         run: python generate_jwt_keys.py --env >> "$GITHUB_ENV"
       - name: Ruff (lint)
-        run: ruff check app tests *.py
+        run: ruff check alembic app tests *.py
       - name: Black (format check)
-        run: black --check app tests *.py
+        run: black --check alembic app tests *.py
       - name: isort (import order)
-        run: isort --check-only app tests *.py
+        run: isort --check-only alembic app tests *.py
       - name: pip-audit (dependency CVEs)
         run: pip-audit -r requirements.txt -r requirements-dev.txt
-      - name: Set up database (schema + scripts + RLS)
-        run: |
-          psql "postgresql://postgres:postgres@localhost:5432/school_erp" -v ON_ERROR_STOP=1 -f ../db/schema.sql
-          python create_academics_tables.py
-          python create_student_portal_tables.py
-          python create_messaging_tables.py
-          python create_activities_tables.py
-          python create_feature_tables.py
-          python migrate_student_fields.py
-          python migrate_db_hardening.py
-          python migrate_class.py
-          python migrate_fee_schedule.py
-          python migrate_admissions_enquiry.py
-          python migrate_razorpay_per_tenant.py
-          python migrate_whatsapp_optional.py
-          python migrate_fee_options.py
-          python migrate_resources.py
-          python migrate_token_version.py
-          python migrate_storage_keys.py
-          python migrate_audit_request_id.py
-          python migrate_payment_intents.py
-          python migrate_pii_encryption.py
-          python enable_rls.py
+      - name: Set up database (Alembic baseline + RLS)
+        # One command converges empty AND existing databases (see docs/MIGRATIONS.md).
+        run: alembic upgrade head
       - name: Verify RLS enforcement (startup gate)
         run: python -m app.db.rls_verify
         env:
