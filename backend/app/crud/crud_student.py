@@ -5,7 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from app.core.security import generate_random_password, get_password_hash
+from app.core.security import aget_password_hash, generate_random_password
 from app.crud.base import CRUDBase
 from app.models.school import School
 from app.models.setup import AcademicYear
@@ -74,7 +74,7 @@ class CRUDStudent(CRUDBase[Student, StudentCreate, StudentUpdate]):
         raw_password = None
         if not existing_user:
             raw_password = generate_random_password(8)
-            hashed_pw = get_password_hash(raw_password)
+            hashed_pw = await aget_password_hash(raw_password)
 
             existing_user = User(
                 school_id=school_uuid,
@@ -113,7 +113,7 @@ class CRUDStudent(CRUDBase[Student, StudentCreate, StudentUpdate]):
         # Create Student User with a securely generated one-time password
         student_email = f"{adm_no}@student.educore.local"
         student_raw_password = generate_random_password(8)
-        student_hashed_pw = get_password_hash(student_raw_password)
+        student_hashed_pw = await aget_password_hash(student_raw_password)
         new_student_user = User(
             school_id=school_uuid,
             email=student_email,

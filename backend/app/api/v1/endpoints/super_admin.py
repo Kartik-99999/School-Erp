@@ -64,7 +64,7 @@ async def create_school(
 
     from sqlalchemy import text
 
-    from app.core.security import get_password_hash
+    from app.core.security import aget_password_hash
 
     role_id = uuid.uuid4()
     await db.execute(
@@ -84,7 +84,7 @@ async def create_school(
             "id": uuid.uuid4(),
             "s_id": school.id,
             "email": admin_email,
-            "pw": get_password_hash(secure_password),
+            "pw": await aget_password_hash(secure_password),
             "r_id": role_id,
         },
     )

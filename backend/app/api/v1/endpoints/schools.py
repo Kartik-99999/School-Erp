@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.limiter import limiter
-from app.core.security import get_password_hash, validate_password_policy
+from app.core.security import aget_password_hash, validate_password_policy
 from app.crud.crud_audit import record_audit
 from app.db import preauth
 from app.models.school import School
@@ -110,7 +110,7 @@ async def signup_school(
         admin_user = User(
             school_id=school.id,
             email=email,
-            hashed_password=get_password_hash(payload.admin_password),
+            hashed_password=await aget_password_hash(payload.admin_password),
             role_id=admin_role.id,
         )
         db.add(admin_user)

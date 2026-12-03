@@ -15,7 +15,11 @@ from app.api import deps
 from app.core.config import settings
 from app.core.jwt import create_access_token, create_mfa_token
 from app.core.limiter import limiter
-from app.core.security import get_password_hash, validate_password_policy, verify_password
+from app.core.security import (
+    aget_password_hash,
+    averify_password,
+    validate_password_policy,
+)
 from app.crud.crud_audit import record_audit
 from app.db import preauth
 from app.models.auth_tokens import PasswordResetToken, RefreshToken
@@ -211,7 +215,26 @@ async def reset_password(
     if not target_user:
         raise HTTPException(status_code=404, detail="User not found in your school")
 
-    target_user.hashed_password = get_password_hash(req.new_password)
+    # Role hierarchy: a School Admin may reset staff/student/parent passwords,
+    # but never a peer admin's (that would be a silent account takeover: the
+    # victim's sessions die and the attacker sets a known password). Only a
+    # Super Admin may reset admin credentials. Self-reset stays allowed (the
+    # actor already owns that session — no takeover).
+    if token_data.role == "School Admin" and str(target_user.id) != token_data.user_id:
+        from app.models.users import Role
+
+        target_role = (
+            (await db.execute(select(Role).filter(Role.id == target_user.role_id)))
+            .scalars()
+            .first()
+        )
+        if target_role and target_role.name in ("School Admin", "Super Admin"):
+            raise HTTPException(
+                status_code=403,
+                detail="Only a Super Admin can reset another administrator's password.",
+            )
+
+    target_user.hashed_password = await aget_password_hash(req.new_password)
     # A new secret kills every existing session: outstanding access tokens die
     # at next use (tv bump) and refresh tokens are revoked now.
     _bump_token_version(target_user)
@@ -258,13 +281,13 @@ async def change_password(
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    if not verify_password(req.current_password, user.hashed_password):
+    if not await averify_password(req.current_password, user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect.")
-    if verify_password(req.new_password, user.hashed_password):
+    if await averify_password(req.new_password, user.hashed_password):
         raise HTTPException(
             status_code=400, detail="New password must be different from the current one."
         )
-    user.hashed_password = get_password_hash(req.new_password)
+    user.hashed_password = await aget_password_hash(req.new_password)
     _bump_token_version(user)
     db.add(user)
     await _revoke_user_refresh_tokens(db, user.id)
@@ -296,7 +319,7 @@ async def login_access_token(
     # fail-closed RLS), and no verified context exists yet on the login path.
     ident = await preauth.auth_lookup(db, form_data.username)
     candidate = ident["hashed_password"] if ident else _DUMMY_HASH
-    if not ident or not verify_password(form_data.password, candidate):
+    if not ident or not await averify_password(form_data.password, candidate):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -324,9 +347,12 @@ async def login_access_token(
             )
             subdomain = sch.subdomain if sch else None
         if subdomain != school_code:
+            # Generic 401 (identical to a wrong password): a distinct 403 here
+            # would be a password oracle — 403 means "password correct, wrong
+            # school", confirming guesses for a known email.
             raise HTTPException(
-                status_code=403,
-                detail="This account isn't part of this school's app.",
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect email or password",
             )
 
     # 2FA gate: if the account has confirmed TOTP, don't issue tokens yet. Return a
@@ -605,11 +631,18 @@ async def reset_password_confirm(
     if not reset or reset.used_at is not None:
         raise HTTPException(status_code=400, detail="This reset link is invalid or has expired.")
 
+    # Re-check expiry under the row lock (the pre-lock check above is stale by
+    # the time we get here) and require a live account: a deactivated user's
+    # link must not set a new password.
+    now2 = datetime.now(timezone.utc)
+    exp2 = reset.expires_at
+    if exp2 is not None and exp2.tzinfo is None:
+        exp2 = exp2.replace(tzinfo=timezone.utc)
     user = (await db.execute(select(User).filter(User.id == info["user_id"]))).scalars().first()
-    if not user:
+    if not user or exp2 < now2 or not user.is_active or user.is_deleted:
         raise HTTPException(status_code=400, detail="This reset link is invalid or has expired.")
 
-    user.hashed_password = get_password_hash(req.new_password)
+    user.hashed_password = await aget_password_hash(req.new_password)
     # Reset = possible account recovery: kill every existing session.
     _bump_token_version(user)
     reset.used_at = now

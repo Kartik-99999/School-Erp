@@ -31,7 +31,7 @@ from app.core import twofa
 from app.core.config import settings
 from app.core.jwt import verify_mfa_token_payload
 from app.core.limiter import limiter
-from app.core.security import verify_password
+from app.core.security import averify_password
 from app.crud.crud_audit import record_audit
 from app.db import preauth
 from app.models.two_factor import TwoFactorRecoveryCode, TwoFactorSecret
@@ -221,7 +221,7 @@ async def two_factor_disable(
 ) -> Any:
     """Turn 2FA off. Requires the account password (re-auth) so a hijacked but
     unprivileged session can't silently strip the second factor. Idempotent."""
-    if not verify_password(payload.password, current_user.hashed_password):
+    if not await averify_password(payload.password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Incorrect password.")
 
     tfa = await _get_secret(db, current_user.id)
