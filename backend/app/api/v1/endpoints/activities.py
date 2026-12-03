@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
-from app.api.v1.endpoints.students import _authorize_student_access
 from app.models.activities import (
     Club,
     ClubMembership,
@@ -44,6 +43,7 @@ from app.schemas.activities import (
     SportUpdate,
 )
 from app.schemas.base import APIResponse
+from app.services.students import authorize_student_access
 
 router = APIRouter()
 
@@ -146,7 +146,7 @@ async def student_activities(
     )
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
-    await _authorize_student_access(db, token_data, school_id, student)
+    await authorize_student_access(db, token_data, school_id, student)
     return APIResponse(
         success=True, data=await _student_activities(db, UUID(school_id), student.id)
     )
