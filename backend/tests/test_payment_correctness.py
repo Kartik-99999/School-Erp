@@ -422,7 +422,10 @@ async def test_refund_created_ignored_and_partial_leaves_dues(pay, ac, owner_ses
     assert n == 1
 
 
-async def test_failed_payment_cannot_settle_later(pay, ac, owner_session, monkeypatch):
+async def test_failed_attempt_does_not_poison_retry(pay, ac, owner_session, monkeypatch):
+    """M2: payment.failed is attempt-level — the payer's retry on the same
+    order must still settle (captured money always settles). The failed
+    attempt is audit-logged; the intent is never terminally failed by it."""
     h = await _login(ac, pay["admin"])
     _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
     # Initiate through the API so a durable intent exists.
@@ -447,15 +450,15 @@ async def test_failed_payment_cannot_settle_later(pay, ac, owner_session, monkey
     assert (
         await ac.post(url, content=failed, headers={"X-Razorpay-Signature": "ok"})
     ).status_code == 200
-    # A later 'captured' event for the dead order is rejected, not settled.
+    # The retry's captured event settles normally — no stuck money.
     pid = f"pay_{uuid.uuid4().hex[:10]}"
     r = await ac.post(
         url,
         content=json.dumps(_captured_event("order_1", pid, 19999)),
         headers={"X-Razorpay-Signature": "ok"},
     )
-    assert r.status_code == 400, r.text
-    assert await _receipt_count(owner_session, pid) == 0
+    assert r.status_code == 200, r.text
+    assert await _receipt_count(owner_session, pid) == 1
     await owner_session.rollback()
     st = (
         await owner_session.execute(
@@ -466,7 +469,13 @@ async def test_failed_payment_cannot_settle_later(pay, ac, owner_session, monkey
             {"s": pay["school"]},
         )
     ).scalar()
-    assert st == "failed"
+    assert st == "settled"
+    n = (
+        await owner_session.execute(
+            text("SELECT count(*) FROM audit_logs WHERE action = 'fee.payment.attempt_failed'"),
+        )
+    ).scalar()
+    assert n == 1
 
 
 async def test_webhook_ignored_garbage_and_missing_fields(pay, ac, monkeypatch):
@@ -632,6 +641,59 @@ async def test_initiate_validates_allocations(pay, ac, monkeypatch):
         },
     )
     assert r.status_code == 403, r.text
+
+
+async def test_double_initiate_replays_same_order(pay, ac, owner_session, monkeypatch):
+    """M6: retrying an identical initiate (double-click) replays the in-flight
+    order instead of creating a duplicate — one gateway order, one intent."""
+    h = await _login(ac, pay["s1"])
+    client = _mock_rzp(monkeypatch, notes=_notes(pay))
+    body = {
+        "amount": "199.99",
+        "student_id": pay["students"]["s1"],
+        "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+    }
+    r1 = await ac.post(f"{API}/fees/payments/online/initiate", headers=h, json=body)
+    r2 = await ac.post(f"{API}/fees/payments/online/initiate", headers=h, json=body)
+    assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
+    assert r1.json()["data"]["order"]["id"] == r2.json()["data"]["order"]["id"]
+    assert client.order.create.call_count == 1
+    await owner_session.rollback()
+    n = (
+        await owner_session.execute(
+            text("SELECT count(*) FROM payment_intents WHERE school_id = CAST(:s AS uuid)"),
+            {"s": pay["school"]},
+        )
+    ).scalar()
+    assert n == 1
+
+
+async def test_initiate_rejects_over_remaining_due(pay, ac, monkeypatch):
+    """M6: initiating more than the schedule's remaining due fails fast at
+    initiate time, not after capture."""
+    admin = await _login(ac, pay["admin"])
+    r = await ac.post(
+        f"{API}/fees/payments/offline",
+        headers=admin,
+        json={
+            "student_id": pay["students"]["s1"],
+            "payment_mode": "Cash",
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "100.00"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    h = await _login(ac, pay["s1"])
+    _mock_rzp(monkeypatch, notes=_notes(pay))
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 400, r.text
 
 
 async def test_reconcile_handles_broken_and_orphan_intents(pay, ac, owner_session, monkeypatch):

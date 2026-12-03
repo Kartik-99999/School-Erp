@@ -343,3 +343,38 @@ async def test_process_payment_rejects_negative_server_side(fin, ac, owner_sessi
     with _pt.raises(ValueError, match="positive"):
         await crud_fee_payment.process_payment(owner_session, UUID(fin["school"]), bad, None)
     await owner_session.rollback()
+
+
+async def test_concurrent_dues_generation_bills_once(fin, ac):
+    """L5: two concurrent bulk-generates bill each (student, structure, date)
+    exactly once (prefetch skip + ON CONFLICT DO NOTHING backstop)."""
+    import asyncio
+
+    h = await _admin(ac, fin)
+    r = await ac.post(f"{API}/fees/heads", headers=h, json={"name": "Race"})
+    head = r.json()["data"]["id"]
+    r = await ac.post(
+        f"{API}/fees/structures",
+        headers=h,
+        json={
+            "fee_head_id": head,
+            "class_id": fin["class"],
+            "academic_year_id": fin["ay"],
+            "amount": "50.00",
+            "frequency": "One-time",
+        },
+    )
+    assert r.status_code == 200, r.text
+    body = {
+        "class_id": fin["class"],
+        "academic_year_id": fin["ay"],
+        "due_date": "2026-07-01",
+    }
+
+    async def gen():
+        return await ac.post(f"{API}/fees/dues/generate", headers=h, json=body)
+
+    r1, r2 = await asyncio.gather(gen(), gen())
+    assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
+    dues = (await ac.get(f"{API}/fees/dues", headers=h)).json()["data"]
+    assert len(dues) == 1

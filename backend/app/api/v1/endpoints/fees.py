@@ -669,11 +669,56 @@ async def initiate_online_payment(
         sched = found.get(a.fee_schedule_id)
         if not sched or sched.student_id != payload.student_id:
             raise HTTPException(status_code=400, detail="Invalid fee schedule in allocations.")
+        # Reject over-allocation HERE (not only at settle): dues can still
+        # change between initiate and capture, but initiating against dues
+        # that are already insufficient is always wrong.
+        if a.amount > sched.net_due_amount - sched.amount_paid:
+            raise HTTPException(
+                status_code=400,
+                detail="Allocation exceeds the schedule's remaining due.",
+            )
 
     # Allocations must sum to the amount being collected.
     total_alloc = sum((a.amount for a in payload.allocations), Decimal("0"))
     if abs(total_alloc - payload.amount) > Decimal("0.01"):
         raise HTTPException(status_code=400, detail="Allocations must sum to the payment amount.")
+
+    # Double-initiate protection: serialize concurrent initiates for this
+    # student, then replay an identical in-flight order instead of creating a
+    # duplicate. Without this, a double-click creates two orders for the same
+    # dues; paying both settles the first and 400s the second AFTER capture
+    # (stuck money). Same schedule set + same amount within the hour = retry.
+    from datetime import datetime, timedelta, timezone
+
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"initiate:{school_id}:{payload.student_id}"},
+    )
+    want_schedules = sorted(str(a.fee_schedule_id) for a in payload.allocations)
+    want_paise = inr_to_paise(payload.amount)
+    recent = (
+        (
+            await db.execute(
+                select(PaymentIntent)
+                .filter(
+                    PaymentIntent.school_id == UUID(school_id),
+                    PaymentIntent.student_id == payload.student_id,
+                    PaymentIntent.status == "created",
+                    PaymentIntent.created_at > datetime.now(timezone.utc) - timedelta(hours=1),
+                )
+                .order_by(PaymentIntent.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for cand in recent:
+        got = sorted(x.get("fee_schedule_id") for x in (cand.allocations or []))
+        if got == want_schedules and cand.amount_paise == want_paise and cand.razorpay_order_id:
+            order = await fetch_order(client, cand.razorpay_order_id)
+            return APIResponse(
+                success=True, data={"order": order, "key_id": school.razorpay_key_id}
+            )
 
     # Durable intent FIRST (status pending): if order creation fails, the row
     # documents the attempt; reconciliation expires stale ones.
@@ -801,10 +846,26 @@ async def razorpay_webhook(
     order_entity = (payload_obj.get("order") or {}).get("entity") or {}
 
     if kind == "payment.failed":
-        # No money moved: mark the intent failed so it can't settle later.
+        # Attempt-level signal: Razorpay orders accept MULTIPLE attempts, so a
+        # failed attempt must NOT terminally fail the intent — the payer's
+        # retry on the same order would then capture money that settles to a
+        # 400 (stuck money, manual refund). Audit the attempt and leave the
+        # intent payable; captured-only settlement still guarantees unsettled
+        # money is never recorded, and reconcile expires the order after 24h
+        # if no attempt ever captures.
         order_id = payment_entity.get("order_id") or order_entity.get("id")
-        if order_id:
-            await _mark_intent(db, school.id, order_id, "failed")
+        await record_audit(
+            db,
+            action="fee.payment.attempt_failed",
+            school_id=school.id,
+            entity_type="PaymentIntent",
+            entity_id=None,
+            summary=(
+                f"Payment attempt {payment_entity.get('id')} failed for order "
+                f"{order_id} (intent left payable for retry)"
+            ),
+        )
+        await db.commit()
         return {"status": "ok"}
 
     if kind == "refund.created":
@@ -841,29 +902,6 @@ async def razorpay_webhook(
         logger.exception("Razorpay webhook processing failed")
         raise HTTPException(status_code=500, detail="Temporary error processing the webhook.")
     return {"status": "ok"}
-
-
-async def _mark_intent(db: AsyncSession, school_id, order_id: str, status: str) -> None:
-    """Transition a payment intent (locked); no-op when unknown or settled."""
-    intent = (
-        (
-            await db.execute(
-                select(PaymentIntent)
-                .filter(
-                    PaymentIntent.school_id == school_id,
-                    PaymentIntent.razorpay_order_id == order_id,
-                )
-                .with_for_update()
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if intent is None or intent.status == "settled":
-        return
-    intent.status = status
-    db.add(intent)
-    await db.commit()
 
 
 async def _record_refund(

@@ -83,6 +83,47 @@ async def verify_rls_enforced(engine) -> None:
                 + ", ".join(missing)
                 + " — re-run enable_rls.py after migrations that add tables."
             )
+        # Strictness, not just existence: a later-added permissive policy would
+        # OR-override the strict one, so every school_id table must carry
+        # EXACTLY the installer's policy set ({tenant_isolation}) — no extras.
+        strict = (
+            await conn.execute(
+                text(
+                    "SELECT p.tablename, p.policyname FROM pg_policies p "
+                    "JOIN information_schema.columns c ON c.table_name = p.tablename "
+                    "  AND c.table_schema = 'public' AND c.column_name = 'school_id' "
+                    "WHERE p.schemaname = 'public' AND p.policyname <> 'tenant_isolation' "
+                    "ORDER BY 1, 2"
+                )
+            )
+        ).all()
+        if strict:
+            raise RuntimeError(
+                "RLS check FAILED: unexpected extra policies (permissive drift — "
+                "policies OR together, so any extra can override tenant_isolation): "
+                + ", ".join(f"{t}.{p}" for t, p in strict)
+                + " — re-run enable_rls.py to converge."
+            )
+        # subscription_plans (no school_id, hence not covered above) must carry
+        # exactly the installer's pair: public read + bypass-only write.
+        plans = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT policyname FROM pg_policies "
+                        "WHERE schemaname = 'public' AND tablename = 'subscription_plans' "
+                        "ORDER BY 1"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if plans and sorted(plans) != ["plan_admin_write", "plan_read"]:
+            raise RuntimeError(
+                "RLS check FAILED: subscription_plans policies drifted "
+                f"({sorted(plans)}) — re-run enable_rls.py to converge."
+            )
         fns = (
             await conn.execute(
                 text(

@@ -99,13 +99,23 @@ FUNCTIONS = {
               JOIN public.users usr ON usr.id = st.user_id
               WHERE st.employee_id = p_identifier
                 AND st.is_deleted = FALSE AND usr.is_deleted = FALSE
-          ), u AS (SELECT * FROM candidates ORDER BY rank LIMIT 1)
+          ), u AS (SELECT * FROM candidates ORDER BY rank LIMIT 1),
+          -- Admission numbers / employee ids are NOT globally unique, so the
+          -- same identifier can match users in different schools. Email IS
+          -- unique and always wins; otherwise multiple matches fail closed
+          -- (no row) instead of logging into an arbitrary tenant.
+          guard AS (
+            SELECT EXISTS (SELECT 1 FROM candidates WHERE rank = 0) AS email_hit,
+                   (SELECT count(DISTINCT id) FROM candidates WHERE rank >= 1)
+                     AS non_email_n
+          )
           SELECT u.id, u.school_id, u.email, u.hashed_password, u.is_active,
                  u.is_deleted, u.role_id, r.name, COALESCE(tf.is_enabled, FALSE),
                  COALESCE(u.token_version, 0)
-          FROM u
+          FROM u CROSS JOIN guard
           LEFT JOIN public.roles r ON r.id = u.role_id
           LEFT JOIN public.two_factor_secrets tf ON tf.user_id = u.id
+          WHERE guard.email_hit OR guard.non_email_n <= 1
         $$""",
     # Refresh: resolve a presented token hash to the token row + owner context.
     "app_refresh_lookup": """

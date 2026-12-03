@@ -454,9 +454,9 @@ async def test_rls_verify_mocked(monkeypatch):
         eng.connect = MagicMock(return_value=cm)
         return eng
 
-    ok = scripted(
-        [[{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}], [0], [], [6]]
-    )
+    role_ok = [{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}]
+    plans_ok = ["plan_admin_write", "plan_read"]
+    ok = scripted([role_ok, [0], [], [], plans_ok, [6]])
     await rls_verify.verify_rls_enforced(ok)  # must not raise
     bad_role = scripted(
         [[{"rolname": "postgres", "rolsuper": True, "rolbypassrls": False}], [0], [], [6]]
@@ -478,11 +478,17 @@ async def test_rls_verify_mocked(monkeypatch):
     )
     with _pt.raises(RuntimeError, match="secrets"):
         await rls_verify.verify_rls_enforced(missing)
-    nofns = scripted(
-        [[{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}], [0], [], [0]]
-    )
+    nofns = scripted([role_ok, [0], [], [], plans_ok, [0]])
     with _pt.raises(RuntimeError, match="pre-auth"):
         await rls_verify.verify_rls_enforced(nofns)
+    # L7: an extra permissive policy on a tenant table fails closed.
+    extra = scripted([role_ok, [0], [], [("students", "wide_open")], plans_ok, [6]])
+    with _pt.raises(RuntimeError, match="wide_open"):
+        await rls_verify.verify_rls_enforced(extra)
+    # L7: drifted subscription_plans policy set fails closed.
+    drifted = scripted([role_ok, [0], [], [], ["plan_read", "oops"], [6]])
+    with _pt.raises(RuntimeError, match="drifted"):
+        await rls_verify.verify_rls_enforced(drifted)
     # Script entrypoint reports both outcomes.
     monkeypatch.setattr(
         rls_verify, "verify_app_connection", AsyncMock(side_effect=RuntimeError("bad"))
@@ -602,3 +608,83 @@ async def test_inr_to_paise_rejects_sub_paise():
         rz.inr_to_paise("10.005")
     with _pt.raises(ValueError, match="2 decimal places"):
         rz.inr_to_paise(Decimal("1.234"))
+
+
+async def test_ambiguous_admission_number_fails_closed(owner_session, ac):
+    """M5: the same admission number in two schools must not log into an
+    arbitrary tenant — admission-number login fails closed (401), while
+    globally-unique emails keep working. A unique admission number logs in."""
+    from app.core.security import get_password_hash
+
+    s = owner_session
+    suf = uuid.uuid4().hex[:8]
+    schools, roles, users = [], [], []
+    for i in range(2):
+        sch = (
+            await s.execute(
+                text("INSERT INTO schools (name, subdomain) VALUES (:n, :s) RETURNING id"),
+                {"n": f"M5 {suf}-{i}", "s": f"m5-{suf}-{i}"},
+            )
+        ).scalar()
+        schools.append(sch)
+        r = (
+            await s.execute(
+                text("INSERT INTO roles (school_id, name) VALUES (:s, 'Student') RETURNING id"),
+                {"s": sch},
+            )
+        ).scalar()
+        roles.append(r)
+        u = (
+            await s.execute(
+                text(
+                    "INSERT INTO users (school_id, email, hashed_password, role_id)"
+                    " VALUES (:s, :e, :p, :r) RETURNING id"
+                ),
+                {"s": sch, "e": f"m5-{suf}-{i}@x.com", "p": get_password_hash("M5!Pass12"), "r": r},
+            )
+        ).scalar()
+        users.append(u)
+        par = (
+            await s.execute(
+                text("INSERT INTO parents (school_id) VALUES (:s) RETURNING id"), {"s": sch}
+            )
+        ).scalar()
+        await s.execute(
+            text(
+                "INSERT INTO students (school_id, user_id, parent_id, admission_number,"
+                " first_name, last_name, dob)"
+                " VALUES (:s, :u, :p, :a, 'M', 'F', '2015-01-01')"
+            ),
+            {"s": sch, "u": u, "p": par, "a": f"DUP-{suf}"},
+        )
+    await s.commit()
+    try:
+        # Ambiguous admission number: 401 for both schools' users.
+        for _ in range(2):
+            r = await ac.post(
+                f"{API}/auth/login",
+                data={"username": f"DUP-{suf}", "password": "M5!Pass12"},
+            )
+            assert r.status_code == 401, r.text
+        # Emails are unambiguous and keep working.
+        for i in range(2):
+            r = await ac.post(
+                f"{API}/auth/login",
+                data={"username": f"m5-{suf}-{i}@x.com", "password": "M5!Pass12"},
+            )
+            assert r.status_code == 200, r.text
+    finally:
+        for sch in schools:
+            await s.execute(text("DELETE FROM students WHERE school_id = :s"), {"s": sch})
+            await s.execute(text("DELETE FROM parents WHERE school_id = :s"), {"s": sch})
+            await s.execute(
+                text(
+                    "DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE school_id = :s)"
+                ),
+                {"s": sch},
+            )
+            await s.execute(text("DELETE FROM audit_logs WHERE school_id = :s"), {"s": sch})
+            await s.execute(text("DELETE FROM users WHERE school_id = :s"), {"s": sch})
+            await s.execute(text("DELETE FROM roles WHERE school_id = :s"), {"s": sch})
+            await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": sch})
+        await s.commit()
