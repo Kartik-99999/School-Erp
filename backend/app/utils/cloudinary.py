@@ -16,6 +16,7 @@ cap, extension allowlist, magic-byte content sniff, sanitized filename.
 ``destroy_asset`` removes replaced/deleted files best-effort (never raises).
 """
 
+import io
 import os
 import re
 import time
@@ -61,20 +62,38 @@ _HTML_OPENER_RE = re.compile(
 )
 
 
+def _svg_ok(content: bytes) -> bool:
+    """True when content is a plain SVG document: well-formed XML whose root
+    is <svg>, with no DOCTYPE entity declarations (S09 — entity-expansion
+    bombs and external-entity exfiltration ride on <!ENTITY)."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        if b"<!entity" in content.lower():
+            return False
+        root = ET.fromstring(content.strip()[: 1024 * 1024])
+        return root.tag == "svg" or root.tag.endswith("}svg")
+    except Exception:
+        return False
+
+
 def _magic_ok(ext: str, content: bytes) -> bool:
     """True when content matches the extension's magic. WebP requires the full
     RIFF....WEBP header (RIFF alone also matches AVI/WAV); MP4 requires the
     ftyp box at offset 4 with ANY box size (fixed-size lists miss valid files
-    and invite bypasses); txt/csv reject HTML openers (S01-L4)."""
+    and invite bypasses); SVG must be plain entity-free markup (S09);
+    txt/csv reject HTML openers (S01-L4)."""
     if ext == ".webp":
         return content[:4] == b"RIFF" and content[8:12] == b"WEBP"
     if ext == ".mp4":
         return len(content) >= 8 and content[4:8] == b"ftyp"
+    if ext == ".svg":
+        return _svg_ok(content)
     if ext in (".txt", ".csv"):
         return _HTML_OPENER_RE.match(content) is None
     prefixes = _MAGIC.get(ext)
     if prefixes is None:
-        return True  # no rule (e.g. svg) — extension-only
+        return True  # no rule — extension-only
     return any(content.startswith(p) for p in prefixes)
 
 
@@ -103,6 +122,42 @@ def sanitize_filename(filename: str) -> str:
     return base[:120]
 
 
+_RASTER_VERIFY_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
+_RASTER_STRIP_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})  # gif: no EXIF; keep frames
+_PIL_FORMAT = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+
+
+def _raster_parseable(content: bytes) -> bool:
+    """True when Pillow fully parses the image. Rejects truncated files and
+    polyglots whose bytes merely start with the right magic (S09)."""
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(content)) as im:
+            im.verify()
+        return True
+    except Exception:
+        return False
+
+
+def strip_image_metadata(content: bytes, ext: str) -> bytes:
+    """Re-encode a raster image WITHOUT metadata (EXIF GPS, XMP, comments):
+    originals are served byte-identical through signed URLs, so anything in
+    them leaks to link holders (S09 metadata privacy). GIF passes through
+    (no EXIF; re-encoding would drop animation frames)."""
+    if ext not in _RASTER_STRIP_EXTS:
+        return content
+    from PIL import Image
+
+    with Image.open(io.BytesIO(content)) as im:
+        fmt = _PIL_FORMAT[ext]
+        img = im.convert("RGB") if fmt == "JPEG" and im.mode in ("RGBA", "LA", "P") else im
+        buf = io.BytesIO()
+        save_kw = {"quality": "keep"} if fmt == "JPEG" else {}
+        img.save(buf, format=fmt, **save_kw)
+        return buf.getvalue()
+
+
 def validate_upload(
     filename: str,
     content: bytes,
@@ -110,7 +165,9 @@ def validate_upload(
     allowed_exts=ALLOWED_DOC_EXTENSIONS,
     max_bytes: int = MAX_DOC_BYTES,
 ) -> tuple:
-    """Validate an upload; return (safe_filename, ext). Raises 400 otherwise."""
+    """Validate an upload; return (safe_filename, ext, content_out). Raises 400
+    otherwise. Raster images are Pillow-verified (truncation/polyglot
+    rejection) and re-encoded EXIF-free; other types pass through."""
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(content) > max_bytes:
@@ -122,7 +179,9 @@ def validate_upload(
         raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'.")
     if not _magic_ok(ext, content):
         raise HTTPException(status_code=400, detail="File content does not match its extension.")
-    return sanitize_filename(filename), ext
+    if ext in _RASTER_VERIFY_EXTS and not _raster_parseable(content):
+        raise HTTPException(status_code=400, detail="Image file is corrupt or not a real image.")
+    return sanitize_filename(filename), ext, strip_image_metadata(content, ext)
 
 
 def _upload_options(**extra):
@@ -206,3 +265,82 @@ def destroy_asset(storage_key: str) -> bool:
     except Exception as e:  # noqa: BLE001 — best effort, logged
         print(f"Cloudinary destroy failed for {public_id}: {e}")
         return False
+
+
+def destroy_public_asset(file_url: str) -> bool:
+    """Best-effort removal of a PUBLIC asset by its delivery URL (logo
+    replacement). Parses the public id out of the Cloudinary URL path.
+    Never raises — False when unparseable or the backend call fails."""
+    if not file_url or "res.cloudinary.com/" not in file_url:
+        return False
+    try:
+        path = file_url.split("res.cloudinary.com/", 1)[1]
+        # .../<cloud>/image/upload/[v123/]<public_id>.<ext>[?...]
+        after = path.split("/upload/", 1)[1].split("?", 1)[0]
+        after = re.sub(r"^v\d+/", "", after)
+        public_id = after.rsplit(".", 1)[0] if "." in after else after
+        if not public_id:
+            return False
+        res = cloudinary.uploader.destroy(public_id, invalidate=True)
+        return (res or {}).get("result") == "ok"
+    except Exception as e:  # noqa: BLE001 — best effort, logged
+        print(f"Cloudinary public destroy failed for {file_url[:80]}: {e}")
+        return False
+
+
+async def moderation_verdict(storage_key: str) -> str:
+    """Worst moderation verdict for a private asset: 'approved', 'pending',
+    'rejected', or 'unknown'. Only meaningful when the deployment sets
+    CLOUDINARY_MODERATION (a VirusTotal/MetaDefender-style add-on); without
+    it every asset reports 'unknown'. Backend errors also yield 'unknown'
+    (logged) so a status-API outage can't wedge downloads."""
+    try:
+        import anyio.to_thread
+        import cloudinary.api
+
+        public_id = (storage_key or "").rsplit(".", 1)[0]
+        if not public_id:
+            return "unknown"
+        res = None
+        for resource_type in ("image", "raw", "video"):
+            try:
+                res = await anyio.to_thread.run_sync(
+                    lambda rt=resource_type: cloudinary.api.resource(
+                        public_id, resource_type=rt, type="private"
+                    )
+                )
+                break
+            except Exception:
+                continue  # wrong type bucket (or transient) — try the next
+        if res is None:
+            return "unknown"
+        statuses = [m.get("status") for m in (res or {}).get("moderation", [])]
+        if "rejected" in statuses:
+            return "rejected"
+        if "pending" in statuses:
+            return "pending"
+        if statuses and all(s == "approved" for s in statuses):
+            return "approved"
+        return "unknown"
+    except Exception as e:  # noqa: BLE001 — fail open, logged (see docstring)
+        print(f"Cloudinary moderation lookup failed: {e}")
+        return "unknown"
+
+
+async def require_moderation_clear(storage_key: str) -> None:
+    """Quarantine gate (S09-M9): when a moderation add-on is configured,
+    block downloads of assets the scanner hasn't approved. Inert without
+    the add-on (no behavior change, no network calls)."""
+    if not settings.CLOUDINARY_MODERATION:
+        return
+    verdict = await moderation_verdict(storage_key)
+    if verdict == "rejected":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This file was flagged by malware scanning and is unavailable.",
+        )
+    if verdict == "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This file is still being scanned — try again shortly.",
+        )

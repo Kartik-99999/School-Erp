@@ -39,6 +39,7 @@ from app.utils.cloudinary import (
     MAX_DOC_BYTES,
     destroy_asset,
     read_bounded_upload,
+    require_moderation_clear,
     signed_download_url,
     upload_private,
     validate_upload,
@@ -525,7 +526,7 @@ async def add_student_document(
     storage_key = None
     if file is not None and file.filename:
         content = await read_bounded_upload(file, MAX_DOC_BYTES)
-        validate_upload(file.filename, content)
+        _, _, content = validate_upload(file.filename, content)
         storage_key, url = upload_private(content, folder=f"school_{school_id}/students")
     if not url:
         raise HTTPException(status_code=400, detail="Provide a file or a document URL.")
@@ -632,6 +633,7 @@ async def download_student_document(
     )
     await db.commit()
     if doc.storage_key:
+        await require_moderation_clear(doc.storage_key)
         return APIResponse(
             success=True,
             data={"download_url": signed_download_url(doc.storage_key), "expires_in": 300},

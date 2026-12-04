@@ -25,7 +25,9 @@ from app.schemas.staff import (
 from app.utils.cloudinary import (
     MAX_CSV_BYTES,
     MAX_DOC_BYTES,
+    destroy_asset,
     read_bounded_upload,
+    require_moderation_clear,
     signed_download_url,
     upload_private,
     validate_upload,
@@ -239,7 +241,7 @@ async def upload_staff_document(
         raise HTTPException(status_code=404, detail="Staff not found")
 
     content = await read_bounded_upload(file, MAX_DOC_BYTES)
-    validate_upload(file.filename, content)
+    _, _, content = validate_upload(file.filename, content)
     storage_key, url = upload_private(content, folder=f"school_{school_id}/staff")
 
     doc_in = StaffDocumentCreate(
@@ -295,11 +297,50 @@ async def download_staff_document(
     )
     await db.commit()
     if doc.storage_key:
+        await require_moderation_clear(doc.storage_key)
         return APIResponse(
             success=True,
             data={"download_url": signed_download_url(doc.storage_key), "expires_in": 300},
         )
     return APIResponse(success=True, data={"download_url": doc.document_url, "expires_in": None})
+
+
+@router.delete(
+    "/{id}/documents/{doc_id}",
+    response_model=APIResponse,
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
+)
+async def delete_staff_document(
+    id: UUID,
+    doc_id: UUID,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+) -> Any:
+    """Delete a staff document row and its private asset (S09 retention:
+    staff files were previously unremovable)."""
+    from app.models.staff import StaffDocument
+
+    doc = (
+        (
+            await db.execute(
+                select(StaffDocument).filter(
+                    StaffDocument.id == doc_id,
+                    StaffDocument.staff_id == id,
+                    StaffDocument.school_id == UUID(school_id),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    storage_key = doc.storage_key
+    await db.delete(doc)
+    await db.commit()
+    if storage_key:
+        destroy_asset(storage_key)  # best-effort; row is gone either way
+    return APIResponse(success=True, message="Document deleted")
 
 
 @router.post(

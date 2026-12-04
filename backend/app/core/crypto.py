@@ -35,6 +35,7 @@ from app.core.config import settings
 
 _KID_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
 _FERNET_MARKER = "gAAAAA"  # all current-version Fernet tokens start with this
+_CTX_MARKER = "CTX1:"  # context-bound payload prefix (S08-L1)
 
 
 def parse_key_setting(value: str, name: str) -> Tuple[str, Fernet]:
@@ -92,6 +93,9 @@ class EncryptedString(TypeDecorator):
 
     impl = Text
     cache_ok = True
+    # Column context for transplant resistance (S08-L1). The base class binds
+    # none (legacy behavior); BoundEncryptedString sets one per column.
+    context: str = ""
 
     def process_bind_param(self, value, dialect):  # on write
         if value is None:
@@ -101,18 +105,32 @@ class EncryptedString(TypeDecorator):
                 raise RuntimeError("PII_ENCRYPTION_KEY is required in production.")
             return str(value)  # no key configured -> plaintext (dev only)
         kid, f = parse_key_setting(settings.PII_ENCRYPTION_KEY, "PII_ENCRYPTION_KEY")
-        return f"{kid}${f.encrypt(str(value).encode()).decode()}"
+        payload = str(value)
+        if self.context:
+            payload = f"{_CTX_MARKER}{self.context}\x00{payload}"
+        return f"{kid}${f.encrypt(payload.encode()).decode()}"
 
-    def process_result_value(self, value, dialect):  # on read
-        if value is None:
-            return None
+    def _unwrap(self, plain: str) -> str:
+        """Strip and verify the context binding (S08-L1). Payloads without a
+        marker are pre-binding legacy rows: accepted (reencrypt upgrades
+        them), since every existing row was written that way. A marker bound
+        to a DIFFERENT column is a transplant — rejected, always."""
+        if not plain.startswith(_CTX_MARKER):
+            return plain
+        ctx, sep, val = plain[len(_CTX_MARKER) :].partition("\x00")
+        if not sep or (self.context and ctx != self.context):
+            raise ValueError(
+                "Ciphertext context mismatch: value was encrypted for "
+                f"{ctx or '?'} and cannot be read here."
+            )
+        return val
+
+    def raw_plaintext(self, value: str) -> str:
+        """Fernet layers only: decrypt ``<kid>$<token>`` or bare tokens with
+        the keyring, with NO context unwrapping and NO legacy-plaintext
+        tolerance. Raises ValueError on anything undecryptable. The
+        re-encrypt tool uses this to inspect bindings before deciding."""
         keys = _keyring()
-        if not keys and not settings.require_rls:
-            # Dev plaintext mode (no keys configured): nothing is decryptable
-            # by definition, so even $-containing legacy values pass through
-            # instead of raising (S01-L2). Production always has keys.
-            return value
-        # Versioned ciphertext: <kid>$<token> — prefer the tagged key.
         if "$" in value:
             kid, _, token = value.partition("$")
             ordered = ([keys[kid]] if kid in keys else []) + [
@@ -127,7 +145,6 @@ class EncryptedString(TypeDecorator):
                 "Cannot decrypt versioned ciphertext: no configured key matches. "
                 "Wrong key, or rotation removed the previous key too early."
             )
-        # Legacy bare Fernet token: try every key, then fail closed.
         if value.startswith(_FERNET_MARKER):
             for f in keys.values():
                 try:
@@ -138,6 +155,21 @@ class EncryptedString(TypeDecorator):
                 "Cannot decrypt ciphertext: no configured key matches. "
                 "Set PII_ENCRYPTION_KEY[_PREVIOUS] correctly."
             )
+        raise ValueError("Not ciphertext.")
+
+    def process_result_value(self, value, dialect):  # on read
+        if value is None:
+            return None
+        keys = _keyring()
+        if not keys and not settings.require_rls:
+            # Dev plaintext mode (no keys configured): nothing is decryptable
+            # by definition, so even $-containing legacy values pass through
+            # instead of raising (S01-L2). Production always has keys.
+            return value
+        if "$" in value or value.startswith(_FERNET_MARKER):
+            # Decrypted — a context mismatch now propagates (transplant),
+            # never retries as a key problem.
+            return self._unwrap(self.raw_plaintext(value))
         # Legacy plaintext: tolerated in dev, refused in production.
         if settings.require_rls:
             raise ValueError(
@@ -145,3 +177,18 @@ class EncryptedString(TypeDecorator):
                 "backend/reencrypt_pii.py --apply after setting PII_ENCRYPTION_KEY."
             )
         return value
+
+
+class BoundEncryptedString(EncryptedString):
+    """EncryptedString bound to one ``table.column`` (S08-L1).
+
+    The column context is authenticated inside the Fernet payload, so a DB
+    writer cannot transplant ciphertext from one column into another (e.g.
+    a victim's Aadhaar into an attacker-readable field): reads verify the
+    binding and reject mismatches. Pre-binding rows (no marker) keep
+    reading during the transition; ``reencrypt_pii.py`` upgrades them.
+    """
+
+    def __init__(self, context: str = ""):
+        super().__init__()
+        self.context = context

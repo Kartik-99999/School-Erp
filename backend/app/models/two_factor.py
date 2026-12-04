@@ -2,7 +2,7 @@ from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
-from app.core.crypto import EncryptedString
+from app.core.crypto import BoundEncryptedString
 from app.models.base import Base
 
 
@@ -25,7 +25,9 @@ class TwoFactorSecret(Base):
         unique=True,
         index=True,
     )
-    secret = Column(EncryptedString, nullable=False)  # base32 TOTP secret, encrypted at rest
+    secret = Column(
+        BoundEncryptedString("two_factor_secrets.secret"), nullable=False
+    )  # base32 TOTP secret, encrypted at rest
     is_enabled = Column(Boolean, nullable=False, default=False)
     confirmed_at = Column(DateTime(timezone=True), nullable=True)
     # Last accepted 30s TOTP counter (S07 replay guard): a code verifies only

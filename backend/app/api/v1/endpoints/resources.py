@@ -124,7 +124,7 @@ async def create_resource(
     storage_key = None
     if file is not None and file.filename:
         content = await read_bounded_upload(file, MAX_FILE_BYTES)
-        safe_name, ext = validate_upload(
+        safe_name, ext, content = validate_upload(
             file.filename, content, allowed_exts=ALLOWED_EXTENSIONS, max_bytes=MAX_FILE_BYTES
         )
         storage_key, file_url = upload_private(content, folder=f"school_erp/{school_id}/resources")

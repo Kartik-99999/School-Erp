@@ -15,6 +15,7 @@ from app.schemas.super_admin import SchoolResponse, SchoolSettingsUpdate
 from app.utils.cloudinary import (
     ALLOWED_IMAGE_EXTENSIONS,
     MAX_IMAGE_BYTES,
+    destroy_public_asset,
     read_bounded_upload,
     upload_file,
     validate_upload,
@@ -106,7 +107,9 @@ async def upload_school_logo(
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided.")
     content = await read_bounded_upload(file, LOGO_MAX_BYTES)
-    validate_upload(file.filename, content, allowed_exts=LOGO_EXTS, max_bytes=LOGO_MAX_BYTES)
+    _, _, content = validate_upload(
+        file.filename, content, allowed_exts=LOGO_EXTS, max_bytes=LOGO_MAX_BYTES
+    )
 
     school = (
         (await db.execute(select(School).filter(School.id == UUID(school_id)))).scalars().first()
@@ -114,6 +117,7 @@ async def upload_school_logo(
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
+    old_logo_url = school.logo_url
     school.logo_url = upload_file(content, folder=f"school_erp/{school_id}/branding")
     db.add(school)
     await record_audit(
@@ -129,6 +133,8 @@ async def upload_school_logo(
     )
     await db.commit()
     await db.refresh(school)
+    if old_logo_url and old_logo_url != school.logo_url:
+        destroy_public_asset(old_logo_url)  # best-effort; replaced either way
     return APIResponse(success=True, data=school, message="Logo updated.")
 
 

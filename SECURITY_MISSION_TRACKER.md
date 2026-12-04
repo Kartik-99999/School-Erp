@@ -32,7 +32,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S04 password hashing: DONE (Argon2id + transparent upgrade; 310/310 green).
 - S05+S06 isolation+authz: DONE (registry gate + 6-role matrix; 328/328 green).
 - S07 privileged MFA: DONE (replay guard + admin recovery + prod gate; 336/336 green).
-- S08–S20: NOT STARTED.
+- S08+S09 crypto+docs: DONE (L1/M9 closed; 352/352 green).
+- S10–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -211,3 +212,20 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   nothing; server-side jti tracking deferred as disproportionate).
 - Tests: 7 new S07 + prod-gate matrix; existing enable→verify sequences
   moved to step-explicit codes. Suite: 336/336 green.
+
+## S08+S09 crypto + documents (DONE)
+- FIXED M2-S01-L1 (transplant): BoundEncryptedString on all 11 columns;
+  reencrypt upgrades bindings, never auto-rebounds (transplant => failed).
+- Rotation drill: committed v1->v2 test + real-CLI disposable-DB drill
+  (dry-run/apply/read-after-drop all green, recorded above).
+- S08 reviews (clean, evidence in run log): lifespan fail-fast wired,
+  no secrets in logs/errors (debug off), secret generation via
+  secrets/pyotp/RSA-2048. Export aligned (parent Aadhaar in, M2-S08-E1).
+  Backup encryption handed to S16 (backup drill owns it).
+- FIXED M2-S01-M9 (feasible edition): Pillow parse gate, SVG entity
+  rejection, EXIF strip at validate, quarantine gate on 3 private
+  downloads (inert without the add-on; engine needs the subscription).
+- FIXED M2-S09-D1 (staff doc delete), M2-S09-X1 (EXIF), M2-S09-S1 (SVG),
+  M2-S09-L1 (logo orphans).
+- Tests: 5 S08 + 11 S09 new; L4 + cloudinary suites updated to the new
+  contracts. Suite: 352/352 green.

@@ -9,11 +9,13 @@ pen_number), parents(father/mother/guardian_aadhaar), schools
 (razorpay_key_secret, razorpay_webhook_secret, bank_account_number,
 bank_ifsc, bank_account_holder, bank_upi_id), two_factor_secrets(secret).
 
-Rewrites every value that is not already ``<current-kid>$<token>``: legacy
-plaintext, pre-versioning bare Fernet tokens, and previous-kid ciphertext
-(after a rotation, with PII_ENCRYPTION_KEY_PREVIOUS set so old values still
-decrypt). Values that decrypt with no configured key are REPORTED and left
-untouched (never destroyed).
+Rewrites every value that is not already ``<current-kid>$<token>`` bound to
+its own column: legacy plaintext, pre-versioning bare Fernet tokens,
+previous-kid ciphertext (after a rotation, with PII_ENCRYPTION_KEY_PREVIOUS
+set so old values still decrypt), and pre-binding (context-less) rows,
+which gain their S08-L1 column binding. Values that decrypt with no
+configured key — or are bound to ANOTHER column (transplant) — are
+REPORTED and left untouched (never destroyed or auto-rebound).
 
 Run as the DB owner. The app keeps serving during the pass: reads accept old
 and new formats as long as both keys are configured.
@@ -26,7 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import settings
-from app.core.crypto import EncryptedString, parse_key_setting
+from app.core.crypto import BoundEncryptedString, EncryptedString, parse_key_setting
 
 TARGETS = [
     ("students", "aadhaar_no"),
@@ -44,28 +46,45 @@ TARGETS = [
     ("two_factor_secrets", "secret"),
 ]
 
-_codec = EncryptedString()
+_plain = EncryptedString()
 
 
-def classify_value(raw: str, prefix: str):
-    """Classify one stored value: ("current", None) when it already carries
-    the current kid AND trial-decrypts (a matching prefix alone proves
-    nothing — S01-L3); ("pending", cipher) when it rewrites cleanly;
-    ("failed", reason) when it can never decrypt."""
-    if raw.startswith(prefix):
-        try:
-            _codec.process_result_value(raw, None)
-        except Exception as e:  # noqa: BLE001 — reported by caller
-            return "failed", f"{type(e).__name__}: {e}"
-        return "current", None
+def _bound(table: str, column: str) -> BoundEncryptedString:
+    return BoundEncryptedString(f"{table}.{column}")
+
+
+def classify_value(raw: str, prefix: str, context: str = ""):
+    """Classify one stored value for column ``context`` ("table.column"):
+
+    - ("current", None): current kid AND decrypts AND carries THIS column's
+      binding. Prefix alone proves nothing (S01-L3); an unbound current-kid
+      row still needs the S08-L1 upgrade.
+    - ("pending", cipher): legacy plaintext, previous-kid, or unbound
+      current-kid ciphertext that rewrites cleanly under this column.
+    - ("failed", reason): undecryptable, or bound to ANOTHER column (a
+      transplant is never auto-rebound — it needs human review).
+    """
     if "$" in raw or raw.startswith("gAAAAA"):  # ciphertext: must decrypt
         try:
-            plain = _codec.process_result_value(raw, None)
+            payload = _plain.raw_plaintext(raw)
         except Exception as e:  # noqa: BLE001 — reported, row untouched
             return "failed", f"{type(e).__name__}: {e}"
-    else:  # legacy plaintext: exactly what this script converts
-        plain = raw
-    return "pending", _codec.process_bind_param(plain, None)
+        if payload.startswith("CTX1:"):
+            bound_ctx = payload[len("CTX1:"):].split("\x00", 1)[0]
+            if context and bound_ctx != context:
+                return "failed", f"transplanted from {bound_ctx or '?'} — manual review"
+            val = payload.split("\x00", 1)[1]
+            if raw.startswith(prefix) and (not context or bound_ctx == context):
+                return "current", None
+        else:
+            val = payload  # pre-binding legacy ciphertext: upgrade it
+            if raw.startswith(prefix) and not context:
+                return "current", None  # unscoped use keeps the S01-L3 contract
+        codec = _bound(*context.split(".")) if context else _plain
+        return "pending", codec.process_bind_param(val, None)
+    # Legacy plaintext: exactly what this script converts.
+    codec = _bound(*context.split(".")) if context else _plain
+    return "pending", codec.process_bind_param(raw, None)
 
 
 async def run_pass(db, apply: bool, prefix: str, targets=None) -> int:
@@ -87,7 +106,7 @@ async def run_pass(db, apply: bool, prefix: str, targets=None) -> int:
         ).all()
         pending, failed, current = [], [], 0
         for row_id, raw in rows:
-            kind, payload = classify_value(raw, prefix)
+            kind, payload = classify_value(raw, prefix, f"{table}.{column}")
             if kind == "current":
                 current += 1
             elif kind == "pending":

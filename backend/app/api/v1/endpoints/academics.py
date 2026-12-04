@@ -853,7 +853,7 @@ async def submit_homework(
     storage_key = None
     if file is not None and file.filename:
         content = await read_bounded_upload(file, MAX_DOC_BYTES)
-        validate_upload(file.filename, content)
+        _, _, content = validate_upload(file.filename, content)
         # Persist the storage key, NOT the unsigned delivery hint: private
         # assets are served via signed URLs minted at download time (S01-H1).
         storage_key, _hint = upload_private(content, folder=f"school_{school_id}/homework")
@@ -952,6 +952,9 @@ async def download_homework_submission(
     )
     await db.commit()
     if sub.storage_key:
+        from app.utils.cloudinary import require_moderation_clear
+
+        await require_moderation_clear(sub.storage_key)
         return APIResponse(
             success=True,
             data={"download_url": signed_download_url(sub.storage_key), "expires_in": 300},

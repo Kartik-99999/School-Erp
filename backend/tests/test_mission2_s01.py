@@ -360,7 +360,13 @@ def test_magic_checks_reject_polyglots():
     from app.utils.cloudinary import ALLOWED_RESOURCE_EXTENSIONS, validate_upload
 
     kw = {"allowed_exts": ALLOWED_RESOURCE_EXTENSIONS}
-    assert validate_upload("a.webp", b"RIFF\x01\x02\x03\x04WEBPxx", **kw)[1] == ".webp"
+    from app.utils.cloudinary import _magic_ok
+
+    assert _magic_ok(".webp", b"RIFF\x01\x02\x03\x04WEBPxx") is True
+    assert _magic_ok(".webp", b"RIFF\x01\x02\x03\x04AVI xx") is False  # AVI, not WebP
+    # ...and end-to-end the magic-passing fake still dies at the S09 Pillow gate.
+    with pytest.raises(HTTPException):
+        validate_upload("a.webp", b"RIFF\x01\x02\x03\x04WEBPxx", **kw)
     with pytest.raises(HTTPException):
         validate_upload("a.webp", b"RIFF\x01\x02\x03\x04AVI xx", **kw)  # AVI, not WebP
     assert validate_upload("a.mp4", b"\x00\x00\x01\x00ftypmp42", **kw)[1] == ".mp4"
@@ -553,7 +559,15 @@ async def test_reencrypt_apply_rewrites_clean_set(owner_session, monkeypatch):
             await s.execute(text("SELECT pen_number FROM students WHERE id = :i"), {"i": str(rid)})
         ).scalar()
         assert val.startswith("v7$")
-        assert Fernet(k.encode()).decrypt(val.split("$", 1)[1].encode()).decode() == "PLAINTEXT-PEN"
+        payload = Fernet(k.encode()).decrypt(val.split("$", 1)[1].encode()).decode()
+        assert payload == "CTX1:students.pen_number\x00PLAINTEXT-PEN"  # S08-L1 binding
+        # ...and the ORM column reads it back as the bare value.
+        from sqlalchemy.future import select
+
+        from app.models.students import Student
+
+        row = (await s.execute(select(Student).filter(Student.id == rid))).scalars().first()
+        assert row.pen_number == "PLAINTEXT-PEN"
     finally:
         await s.execute(text("DELETE FROM students WHERE school_id = :s"), {"s": str(sid)})
         await s.execute(text("DELETE FROM parents WHERE school_id = :s"), {"s": str(sid)})

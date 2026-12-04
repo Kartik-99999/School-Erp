@@ -9,7 +9,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
-from app.core.crypto import EncryptedString
+from app.core.crypto import BoundEncryptedString
 from app.models.base import Base
 
 
@@ -30,8 +30,10 @@ class School(Base):
     # Per-school Razorpay credentials — each school collects fees into its OWN account.
     # Secrets are encrypted at rest (Fernet/EncryptedString) and are write-only via the API.
     razorpay_key_id = Column(Text, nullable=True)
-    razorpay_key_secret = Column(EncryptedString, nullable=True)
-    razorpay_webhook_secret = Column(EncryptedString, nullable=True)
+    razorpay_key_secret = Column(BoundEncryptedString("schools.razorpay_key_secret"), nullable=True)
+    razorpay_webhook_secret = Column(
+        BoundEncryptedString("schools.razorpay_webhook_secret"), nullable=True
+    )
     razorpay_enabled = Column(Boolean, default=False)
     # WhatsApp alerts are OPT-IN per school (default OFF) — uses the platform Twilio sender.
     whatsapp_enabled = Column(Boolean, nullable=False, server_default=text("false"), default=False)
@@ -46,11 +48,11 @@ class School(Base):
     )
     bank_name = Column(String(255), nullable=True)
     # Payment credentials at rest (S01-M10). Name/branch stay plaintext.
-    bank_account_number = Column(EncryptedString, nullable=True)
-    bank_ifsc = Column(EncryptedString, nullable=True)
+    bank_account_number = Column(BoundEncryptedString("schools.bank_account_number"), nullable=True)
+    bank_ifsc = Column(BoundEncryptedString("schools.bank_ifsc"), nullable=True)
     bank_branch = Column(String(255), nullable=True)
-    bank_account_holder = Column(EncryptedString, nullable=True)
-    bank_upi_id = Column(EncryptedString, nullable=True)
+    bank_account_holder = Column(BoundEncryptedString("schools.bank_account_holder"), nullable=True)
+    bank_upi_id = Column(BoundEncryptedString("schools.bank_upi_id"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
     updated_at = Column(
         DateTime(timezone=True),
