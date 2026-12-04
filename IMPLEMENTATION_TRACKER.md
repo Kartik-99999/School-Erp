@@ -161,3 +161,11 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - Batched register fetch (1 query vs N); `test_monthly_register_pdf` covers it
 - Measured local (200+100 rows): login ~200ms, search/dues/att 3-6ms, register PDF ~1.9s (WeasyPrint render dominates), CSV x20 ~7.4s (bcrypt CPU, thread-offloaded) — both flagged as G11 backgrounding candidates
 - Suite now 238/238 green
+
+## G11 background queue (6316a33, pushed) — G11 COMPLETE
+- Alembic 0004 `background_jobs` (idempotent DDL, verified up+down on disposable `drill_g11`, dropped after); strict `tenant_isolation` RLS auto-converged; local DB at head 0004
+- `app/worker/queue.py`: idempotent enqueue (returns created flag), SKIP LOCKED claims, bounded retries (2^n backoff, cap 300s), stale-claim recovery (10 min), retention purge; all RLS scoping transaction-local (no pool leakage)
+- `app/worker/worker.py`: daemon loop (never-dies on transient errors), per-job tenant scoping, unknown-kind fast-fail, SIGINT/SIGTERM graceful stop, `--once/--jobs/--poll` CLI
+- Broadcast migrated from BackgroundTasks: content-hash idempotency (sequential pre-check + atomic race close with orphan-log cleanup), MessageLog resolves Sent/Partial/Failed
+- `GET /jobs/stats`, `/jobs`, `/jobs/{id}` (admin, tenant-scoped, explicit cross-tenant 404)
+- 16 tests, 99% worker coverage; suite 254/254 green; live-verified: real API broadcast -> queued=1 -> `worker --once` -> done=1/Sent -> data cleaned
