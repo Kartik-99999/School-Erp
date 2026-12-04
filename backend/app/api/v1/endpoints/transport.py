@@ -152,6 +152,7 @@ async def get_route_students(
     route_id: UUID,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
     query = (
         select(StudentTransport, Student, TransportStop)
@@ -161,6 +162,14 @@ async def get_route_students(
             StudentTransport.route_id == route_id, StudentTransport.school_id == UUID(school_id)
         )
     )
+
+    own_ids = await deps.resolve_own_student_ids(db, token_data)
+    if own_ids is not None:
+        # Student/Parent: only themselves/their children on this route (stop +
+        # pickup times are location-sensitive) — never the full manifest.
+        if not own_ids:
+            return APIResponse(success=True, data=[])
+        query = query.filter(StudentTransport.student_id.in_(own_ids))
     result = await db.execute(query)
 
     data = []
@@ -179,9 +188,7 @@ async def get_route_students(
 
 
 # Register Manifest Template
-pdf_module.TEMPLATES[
-    "route_manifest.html"
-] = """
+pdf_module.TEMPLATES["route_manifest.html"] = """
 <html>
 <head>
     <style>
@@ -229,13 +236,14 @@ async def generate_route_manifest(
     route_id: UUID,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
     route = await crud_route.get(db, id=route_id, school_id=school_id)
     if not route:
         raise HTTPException(404)
     vehicle = await crud_vehicle.get(db, id=route.vehicle_id, school_id=school_id)
 
-    students_res = await get_route_students(route_id, db, school_id)
+    students_res = await get_route_students(route_id, db, school_id, token_data)
 
     context = {"route": route, "vehicle": vehicle, "students": students_res.data}
 

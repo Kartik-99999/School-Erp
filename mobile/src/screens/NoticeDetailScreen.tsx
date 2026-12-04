@@ -1,7 +1,9 @@
 import React from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Notice } from "../api/portal";
+import { Notice, getNotices } from "../api/portal";
+import { useAsyncData } from "../lib/useAsyncData";
+import { Loader, StateView } from "../ui";
 import { colors, radius, space } from "../theme";
 
 function fmt(s?: string) {
@@ -14,7 +16,23 @@ function fmt(s?: string) {
 }
 
 export default function NoticeDetailScreen({ route }: any) {
-  const notice = (route.params?.notice || {}) as Notice;
+  // Deep links / push taps arrive with only a noticeId (no object), so fetch
+  // the list and resolve it. In-list navigation passes the object directly.
+  const routeNotice = route.params?.notice as Notice | undefined;
+  const noticeId = route.params?.noticeId ? String(route.params.noticeId) : null;
+  const { data, loading, error, reload } = useAsyncData(
+    () =>
+      routeNotice || !noticeId
+        ? Promise.resolve(null)
+        : getNotices().then((list) => list.find((n) => String(n.id) === noticeId) || null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [noticeId]
+  );
+  if (!routeNotice && noticeId) {
+    if (loading) return <Loader />;
+    if (error || !data) return <StateView text="Couldn't load this notice." onRetry={reload} />;
+  }
+  const notice = (routeNotice || data || {}) as Notice;
 
   const openAttachment = () => {
     if (!notice.attachment_url) return;

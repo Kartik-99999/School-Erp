@@ -8,6 +8,7 @@ import { getDues, recordOfflinePayment } from "@/lib/api/fees";
 import { getFeeStructures, getFeeHeads } from "@/lib/api/setup";
 import { Search, IndianRupee, CreditCard, Banknote } from "lucide-react";
 
+import toast from "react-hot-toast";
 function CollectPaymentInner() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -109,10 +110,10 @@ function CollectPaymentInner() {
       };
 
       await recordOfflinePayment(payload);
-      alert("Payment recorded successfully! SMS/WhatsApp Receipt sent.");
+      toast.success("Payment recorded successfully! SMS/WhatsApp Receipt sent.");
       router.push("/accountant/fees/reports");
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to process payment");
+      toast.error(err.response?.data?.detail || "Failed to process payment");
     } finally {
       setProcessing(false);
     }

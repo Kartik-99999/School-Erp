@@ -10,6 +10,7 @@ import { TableSkeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/utils";
 import { UserCheck, GraduationCap, CheckCircle, XCircle, Clock } from "lucide-react";
 
+import toast from "react-hot-toast";
 const statusVariant = (s: string) =>
   s === "Approved" ? "success" : s === "Rejected" ? "danger" : "warning";
 
@@ -49,7 +50,7 @@ export default function AdminLeavesPage() {
       await api.put(`/leaves/applications/${id}/status?status=${status}`);
       fetchStaff();
     } catch {
-      alert("Failed to update leave status.");
+      toast.error("Failed to update leave status.");
     }
   };
   const handleStudentStatus = async (id: string, status: string) => {
@@ -57,7 +58,7 @@ export default function AdminLeavesPage() {
       await api.put(`/leaves/student-applications/${id}/status?status=${status}`);
       fetchStudents();
     } catch {
-      alert("Failed to update leave status.");
+      toast.error("Failed to update leave status.");
     }
   };
 

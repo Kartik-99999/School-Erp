@@ -30,6 +30,21 @@ class SubscriptionPlan(Base):
     is_deleted = Column(Boolean, default=False)
 
 
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=func.uuid_generate_v4())
+    school_id = Column(UUID(as_uuid=True), ForeignKey("schools.id", ondelete="CASCADE"))
+    subject = Column(String(255), nullable=False)
+    description = Column(Text, nullable=False)
+    status = Column(String(50), server_default="Open")
+    created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+    )
+
+
 class BillingHistory(Base):
     __tablename__ = "billing_history"
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=func.uuid_generate_v4())

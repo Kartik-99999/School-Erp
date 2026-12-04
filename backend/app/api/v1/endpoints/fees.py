@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from sqlalchemy.future import select
 import app.utils.pdf as pdf_module
 from app.api import deps
 from app.core.limiter import limiter
+from app.core.metrics import inc as metrics_inc
 from app.crud.crud_audit import record_audit
 from app.crud.crud_fees import (
     crud_fee_concession,
@@ -23,7 +24,7 @@ from app.crud.crud_fees import (
     crud_student_fee_concession,
 )
 from app.crud.crud_setup import crud_fee_head, crud_fee_structure
-from app.models.fees import FeePayment, FeeReceipt, FeeSchedule
+from app.models.fees import FeePayment, FeeReceipt, FeeSchedule, PaymentIntent
 from app.models.school import School
 from app.models.setup import FeeHead, FeeStructure
 from app.models.students import Student
@@ -46,11 +47,17 @@ from app.schemas.setup import (
     FeeStructureResponse,
     FeeStructureUpdate,
 )
+from app.services.payments import (
+    load_school,
+    reconcile_intents,
+    record_online_payment,
+    record_refund,
+)
 from app.utils.razorpay import (
     create_order,
     fetch_order,
-    get_captured_amount,
     get_client,
+    inr_to_paise,
     verify_payment,
     verify_webhook_signature,
 )
@@ -62,24 +69,8 @@ logger = logging.getLogger(__name__)
 
 async def _resolve_payable_student_ids(db: AsyncSession, token_data: deps.TokenData) -> set:
     """Student/Parent may only pay their own (or their child's) dues."""
-    if token_data.role == "Student":
-        res = await db.execute(
-            select(Student.id).filter(Student.user_id == UUID(token_data.user_id))
-        )
-        return set(res.scalars().all())
-    if token_data.role == "Parent":
-        from app.models.students import Parent
-
-        parent = (
-            (await db.execute(select(Parent).filter(Parent.user_id == UUID(token_data.user_id))))
-            .scalars()
-            .first()
-        )
-        if not parent:
-            return set()
-        res = await db.execute(select(Student.id).filter(Student.parent_id == parent.id))
-        return set(res.scalars().all())
-    return set()
+    own = await deps.resolve_own_student_ids(db, token_data)
+    return own if own is not None else set()
 
 
 # --- FEE TYPES / HEADS ---
@@ -390,22 +381,9 @@ async def get_dues(
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
+    # Finance/admin only (see the require_roles gate above): Student/Parent use
+    # the scoped /student-portal/fees surface instead.
     query = select(FeeSchedule).filter(FeeSchedule.school_id == UUID(school_id))
-
-    if token_data.role == "Parent":
-        from app.models.students import Parent, Student
-
-        parent_res = await db.execute(
-            select(Parent).filter(Parent.user_id == UUID(token_data.user_id))
-        )
-        parent = parent_res.scalars().first()
-        if not parent:
-            return APIResponse(success=True, data=[])
-        children_res = await db.execute(select(Student.id).filter(Student.parent_id == parent.id))
-        child_ids = [c for c in children_res.scalars().all()]
-        if not child_ids:
-            return APIResponse(success=True, data=[])
-        query = query.filter(FeeSchedule.student_id.in_(child_ids))
     if student_id:
         query = query.filter(FeeSchedule.student_id == student_id)
     if class_id:
@@ -456,9 +434,9 @@ async def record_offline_payment(
 
 
 class OnlinePaymentInitiate(BaseModel):
-    amount: Decimal
+    amount: Decimal = Field(gt=0)
     student_id: UUID
-    allocations: List[PaymentAllocation]
+    allocations: List[PaymentAllocation] = Field(min_length=1)
 
 
 class OnlinePaymentVerify(BaseModel):
@@ -469,95 +447,6 @@ class OnlinePaymentVerify(BaseModel):
     # the source of truth for student_id + allocations.
     student_id: Optional[UUID] = None
     allocations: Optional[List[PaymentAllocation]] = None
-
-
-async def _load_school(db: AsyncSession, school_id) -> Optional[School]:
-    return (await db.execute(select(School).filter(School.id == school_id))).scalars().first()
-
-
-async def record_online_payment(
-    db: AsyncSession, school: School, order_id: str, payment_id: str, captured_inr
-) -> FeeReceipt:
-    """Single source of truth for recording an online payment — shared by the browser
-    `verify` callback and the async webhook. Uses the SCHOOL's own Razorpay client.
-
-    Reads the validated intent (student_id / allocations) from the order's ``notes``,
-    sanity-checks notes.school_id == the school the client belongs to, activates that
-    tenant's RLS context manually (no JWT on the webhook path — admissions precedent),
-    dedupes on the payment id (idempotent), caps the allocation at the captured amount,
-    then records via the shared payment pipeline.
-    """
-    client = get_client(school.razorpay_key_id, school.razorpay_key_secret)
-    order = fetch_order(client, order_id)
-    notes = order.get("notes") or {}
-    school_raw = notes.get("school_id")
-    student_raw = notes.get("student_id")
-    intent_raw = notes.get("intent")
-    if not (school_raw and student_raw and intent_raw):
-        raise HTTPException(status_code=400, detail="Order is missing its payment intent.")
-    # The order's notes were stamped at initiate — it must belong to THIS school.
-    if school_raw != str(school.id):
-        raise HTTPException(status_code=400, detail="Order does not belong to this school.")
-    try:
-        student_uuid = UUID(student_raw)
-        allocations = [
-            PaymentAllocation(
-                fee_schedule_id=UUID(item["fee_schedule_id"]),
-                amount=Decimal(str(item["amount"])),
-            )
-            for item in json.loads(intent_raw)
-        ]
-    except (ValueError, KeyError, TypeError):
-        raise HTTPException(status_code=400, detail="Order payment intent is malformed.")
-    if not allocations:
-        raise HTTPException(status_code=400, detail="Order has no fee allocations.")
-
-    # Activate the tenant's RLS context (manual — no JWT on the webhook path). The
-    # after_begin hook re-applies it across process_payment's commit.
-    db.info["rls_tenant"] = str(school.id)
-    await db.execute(
-        text("SELECT set_config('app.current_tenant', :t, true)"), {"t": str(school.id)}
-    )
-
-    # Idempotency: a given Razorpay payment is recorded at most once.
-    existing = (
-        (
-            await db.execute(
-                select(FeeReceipt).filter(
-                    FeeReceipt.school_id == school.id,
-                    FeeReceipt.transaction_reference == payment_id,
-                )
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if existing:
-        return existing
-
-    # Never credit dues for more than the school actually captured.
-    total_alloc = sum((a.amount for a in allocations), Decimal("0"))
-    if total_alloc - Decimal(str(captured_inr)) > Decimal("0.01"):
-        raise HTTPException(
-            status_code=400, detail="Allocated amount exceeds the captured payment."
-        )
-
-    payment_in = OfflinePaymentCreate(
-        student_id=student_uuid,
-        payment_mode="Razorpay",
-        transaction_reference=payment_id,
-        remarks="Online payment via Razorpay",
-        allocations=allocations,
-    )
-    try:
-        # process_payment re-validates each schedule (tenant + student + remaining due),
-        # locks rows FOR UPDATE, and commits.
-        return await crud_fee_payment.process_payment(db, school.id, payment_in, None)
-    except ValueError:
-        logger.exception("Online payment intent rejected by process_payment")
-        raise HTTPException(
-            status_code=400, detail="Could not record the payment (dues may have changed)."
-        )
 
 
 @router.post(
@@ -580,7 +469,7 @@ async def initiate_online_payment(
     intent in the order `notes`. Returns the order + the school's public key_id (the browser
     checkout must open with the school's key_id). 409 if the school hasn't configured online
     payments."""
-    school = await _load_school(db, UUID(school_id))
+    school = await load_school(db, UUID(school_id))
     if not school or not school.razorpay_enabled:
         raise HTTPException(
             status_code=409, detail="Online payments are not configured for this school."
@@ -614,11 +503,73 @@ async def initiate_online_payment(
         sched = found.get(a.fee_schedule_id)
         if not sched or sched.student_id != payload.student_id:
             raise HTTPException(status_code=400, detail="Invalid fee schedule in allocations.")
+        # Reject over-allocation HERE (not only at settle): dues can still
+        # change between initiate and capture, but initiating against dues
+        # that are already insufficient is always wrong.
+        if a.amount > sched.net_due_amount - sched.amount_paid:
+            raise HTTPException(
+                status_code=400,
+                detail="Allocation exceeds the schedule's remaining due.",
+            )
 
     # Allocations must sum to the amount being collected.
     total_alloc = sum((a.amount for a in payload.allocations), Decimal("0"))
     if abs(total_alloc - payload.amount) > Decimal("0.01"):
         raise HTTPException(status_code=400, detail="Allocations must sum to the payment amount.")
+
+    # Double-initiate protection: serialize concurrent initiates for this
+    # student, then replay an identical in-flight order instead of creating a
+    # duplicate. Without this, a double-click creates two orders for the same
+    # dues; paying both settles the first and 400s the second AFTER capture
+    # (stuck money). Same schedule set + same amount within the hour = retry.
+    from datetime import datetime, timedelta, timezone
+
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"initiate:{school_id}:{payload.student_id}"},
+    )
+    want_schedules = sorted(str(a.fee_schedule_id) for a in payload.allocations)
+    want_paise = inr_to_paise(payload.amount)
+    recent = (
+        (
+            await db.execute(
+                select(PaymentIntent)
+                .filter(
+                    PaymentIntent.school_id == UUID(school_id),
+                    PaymentIntent.student_id == payload.student_id,
+                    PaymentIntent.status == "created",
+                    PaymentIntent.created_at > datetime.now(timezone.utc) - timedelta(hours=1),
+                )
+                .order_by(PaymentIntent.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for cand in recent:
+        got = sorted(x.get("fee_schedule_id") for x in (cand.allocations or []))
+        if got == want_schedules and cand.amount_paise == want_paise and cand.razorpay_order_id:
+            order = await fetch_order(client, cand.razorpay_order_id)
+            return APIResponse(
+                success=True, data={"order": order, "key_id": school.razorpay_key_id}
+            )
+
+    # Durable intent FIRST (status pending): if order creation fails, the row
+    # documents the attempt; reconciliation expires stale ones.
+    intent = PaymentIntent(
+        school_id=UUID(school_id),
+        student_id=payload.student_id,
+        razorpay_order_id=None,
+        amount_paise=inr_to_paise(payload.amount),
+        allocations=[
+            {"fee_schedule_id": str(a.fee_schedule_id), "amount": str(a.amount)}
+            for a in payload.allocations
+        ],
+        status="pending",
+        created_by=UUID(token_data.user_id),
+    )
+    db.add(intent)
+    await db.flush()
 
     # Stash the full intent in the order notes (flat str->str map = the source of truth).
     notes = {
@@ -631,9 +582,19 @@ async def initiate_online_payment(
             ]
         ),
     }
-    order = create_order(
-        client, payload.amount, receipt_id=f"fee_{payload.student_id}", notes=notes
-    )
+    try:
+        order = await create_order(
+            client, payload.amount, receipt_id=f"fee_{intent.id}", notes=notes
+        )
+    except HTTPException:
+        intent.status = "failed"
+        db.add(intent)
+        await db.commit()
+        raise
+    intent.razorpay_order_id = order.get("id")
+    intent.status = "created"
+    db.add(intent)
+    await db.commit()
     return APIResponse(success=True, data={"order": order, "key_id": school.razorpay_key_id})
 
 
@@ -656,7 +617,7 @@ async def verify_online_payment(
 ):
     """Browser callback: verify the payment signature with the SCHOOL's key_secret, then
     record from the order's notes via the shared recorder."""
-    school = await _load_school(db, UUID(school_id))
+    school = await load_school(db, UUID(school_id))
     if not school or not school.razorpay_enabled:
         raise HTTPException(
             status_code=409, detail="Online payments are not configured for this school."
@@ -668,14 +629,16 @@ async def verify_online_payment(
         raise HTTPException(
             status_code=400, detail="Payment verification failed (signature mismatch)."
         )
-    captured = get_captured_amount(client, payload.razorpay_payment_id)
+    # record_online_payment re-verifies captured status via the API (an
+    # authorized-but-uncaptured payment must never settle), then records.
     receipt = await record_online_payment(
-        db, school, payload.razorpay_order_id, payload.razorpay_payment_id, captured
+        db, school, payload.razorpay_order_id, payload.razorpay_payment_id
     )
     return APIResponse(success=True, data=receipt, message="Payment successful.")
 
 
 @router.post("/payments/online/webhook/{school_id}")
+@limiter.limit("60/minute")
 async def razorpay_webhook(
     school_id: UUID, request: Request, db: AsyncSession = Depends(deps.get_db)
 ):
@@ -687,7 +650,12 @@ async def razorpay_webhook(
     200 once recorded; 400 on bad signature / malformed event (no retry); 5xx on a transient
     internal error (Razorpay retries). Idempotent — a duplicate, or one racing the browser
     verify, is a no-op."""
-    school = await _load_school(db, school_id)
+    # Scope to the path school BEFORE loading it: strict RLS hides the schools
+    # table without context. This pre-HMAC scoping is safe — it only confines
+    # this request's own reads to that one school, nothing is returned before
+    # the signature verifies, and no writes happen until after.
+    await deps.apply_tenant_context(db, school_id)
+    school = await load_school(db, school_id)
     if (
         not school
         or not school.razorpay_webhook_secret
@@ -706,22 +674,60 @@ async def razorpay_webhook(
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Malformed webhook body.")
 
-    if event.get("event") not in ("payment.captured", "order.paid"):
-        return {"status": "ignored"}  # ack unhandled events so Razorpay doesn't retry
-
+    kind = event.get("event")
     payload_obj = event.get("payload") or {}
     payment_entity = (payload_obj.get("payment") or {}).get("entity") or {}
     order_entity = (payload_obj.get("order") or {}).get("entity") or {}
+
+    if kind == "payment.failed":
+        # Attempt-level signal: Razorpay orders accept MULTIPLE attempts, so a
+        # failed attempt must NOT terminally fail the intent — the payer's
+        # retry on the same order would then capture money that settles to a
+        # 400 (stuck money, manual refund). Audit the attempt and leave the
+        # intent payable; captured-only settlement still guarantees unsettled
+        # money is never recorded, and reconcile expires the order after 24h
+        # if no attempt ever captures.
+        order_id = payment_entity.get("order_id") or order_entity.get("id")
+        await record_audit(
+            db,
+            action="fee.payment.attempt_failed",
+            school_id=school.id,
+            entity_type="PaymentIntent",
+            entity_id=None,
+            summary=(
+                f"Payment attempt {payment_entity.get('id')} failed for order "
+                f"{order_id} (intent left payable for retry)"
+            ),
+        )
+        await db.commit()
+        return {"status": "ok"}
+
+    if kind == "refund.created":
+        # Attempt-level signal (fires before money moves; refunds can fail
+        # afterwards) — acknowledge and wait for refund.processed.
+        return {"status": "ignored"}
+
+    if kind == "refund.processed":
+        refund_entity = (payload_obj.get("refund") or {}).get("entity") or {}
+        await record_refund(
+            db,
+            school,
+            refund_entity.get("payment_id"),
+            refund_entity.get("id"),
+            refund_entity.get("amount"),
+        )
+        return {"status": "ok"}
+
+    if kind not in ("payment.captured", "order.paid"):
+        return {"status": "ignored"}  # ack unhandled events so Razorpay doesn't retry
+
     payment_id = payment_entity.get("id")
     order_id = payment_entity.get("order_id") or order_entity.get("id")
-    captured_paise = payment_entity.get("amount")
-    if captured_paise is None:
-        captured_paise = order_entity.get("amount_paid")
-    if not (order_id and payment_id and captured_paise is not None):
+    if not (order_id and payment_id):
         raise HTTPException(status_code=400, detail="Webhook missing order/payment fields.")
 
     try:
-        await record_online_payment(db, school, order_id, payment_id, float(captured_paise) / 100.0)
+        await record_online_payment(db, school, order_id, payment_id)
     except HTTPException:
         # Business/validation rejection (bad notes, cap, wrong school) or order-fetch 502 —
         # surface as-is: 4xx => Razorpay won't retry, 5xx => it retries.
@@ -730,6 +736,52 @@ async def razorpay_webhook(
         logger.exception("Razorpay webhook processing failed")
         raise HTTPException(status_code=500, detail="Temporary error processing the webhook.")
     return {"status": "ok"}
+
+
+@router.post(
+    "/payments/online/reconcile",
+    response_model=APIResponse[dict],
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin", "Accountant"]))],
+)
+@limiter.limit("10/minute")
+async def reconcile_online_payments(
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+):
+    """Reconcile stuck payment intents (webhook missed or browser closed mid-flow).
+
+    For this school's intents older than 15 minutes still in pending/created
+    (max 50 per run): paid-at-Razorpay orders are settled through the standard
+    recorder (idempotent); orders unpaid after 24h are expired. Returns the
+    per-intent outcome report."""
+    school = await load_school(db, UUID(school_id))
+    if not school or not school.razorpay_enabled:
+        raise HTTPException(
+            status_code=409, detail="Online payments are not configured for this school."
+        )
+    report = await reconcile_intents(db, school)
+    await record_audit(
+        db,
+        action="fee.reconciliation.run",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="PaymentIntent",
+        entity_id=None,
+        summary=(
+            f"Reconciliation: {len(report['settled'])} settled, "
+            f"{len(report['expired'])} expired, {len(report['still_pending'])} pending, "
+            f"{len(report['errors'])} errors"
+        ),
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    metrics_inc("reconcile_runs")
+    metrics_inc("reconcile_settled", len(report["settled"]))
+    metrics_inc("reconcile_errors", len(report["errors"]))
+    return APIResponse(success=True, data=report)
 
 
 @router.get(
@@ -786,22 +838,9 @@ async def get_receipts(
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
+    # Finance/admin only (see the require_roles gate above): Student/Parent use
+    # /student-portal/fees + /fees/receipts/{id}/html instead.
     query = select(FeeReceipt).filter(FeeReceipt.school_id == UUID(school_id))
-
-    if token_data.role == "Parent":
-        from app.models.students import Parent, Student
-
-        parent_res = await db.execute(
-            select(Parent).filter(Parent.user_id == UUID(token_data.user_id))
-        )
-        parent = parent_res.scalars().first()
-        if not parent:
-            return APIResponse(success=True, data=[])
-        children_res = await db.execute(select(Student.id).filter(Student.parent_id == parent.id))
-        child_ids = [c for c in children_res.scalars().all()]
-        if not child_ids:
-            return APIResponse(success=True, data=[])
-        query = query.filter(FeeReceipt.student_id.in_(child_ids))
     if student_id:
         query = query.filter(FeeReceipt.student_id == student_id)
     query = query.order_by(FeeReceipt.created_at.desc())
@@ -825,9 +864,7 @@ async def get_receipts(
 
 
 # Register Receipt PDF Template
-pdf_module.TEMPLATES[
-    "fee_receipt.html"
-] = """
+pdf_module.TEMPLATES["fee_receipt.html"] = """
 <html>
 <head>
     <style>

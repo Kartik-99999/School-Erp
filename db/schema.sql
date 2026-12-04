@@ -163,7 +163,8 @@ CREATE TABLE users (
     active_academic_year_id UUID,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    is_deleted BOOLEAN DEFAULT FALSE
+    is_deleted BOOLEAN DEFAULT FALSE,
+    token_version INTEGER NOT NULL DEFAULT 0
 );
 
 -- 3. Staff Management
@@ -198,6 +199,7 @@ CREATE TABLE staff_documents (
     staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
     document_type VARCHAR(100), -- Resume, ID Proof, Certificate
     document_url TEXT NOT NULL,
+    storage_key TEXT, -- Cloudinary private-asset key (<public_id>.<ext>), NULL = legacy URL
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -403,6 +405,28 @@ CREATE TABLE fee_receipts (
     status VARCHAR(50) DEFAULT 'Success',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+-- DB-level idempotency for online payments: one Razorpay payment id settles at
+-- most one receipt per school (closes the check-then-insert race between the
+-- browser callback and the async webhook).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_razorpay_receipt_ref
+    ON fee_receipts(school_id, transaction_reference) WHERE payment_mode = 'Razorpay';
+
+CREATE TABLE payment_intents (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+    student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    razorpay_order_id VARCHAR(100),
+    amount_paise INTEGER NOT NULL,
+    allocations JSONB NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    receipt_id UUID REFERENCES fee_receipts(id),
+    created_by UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_payment_intents_school ON payment_intents(school_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_intent_order
+    ON payment_intents(school_id, razorpay_order_id) WHERE razorpay_order_id IS NOT NULL;
 
 CREATE TABLE fee_payments (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -556,11 +580,14 @@ CREATE TABLE hostel_allocations (
 -- RLS policies and the non-owner application role are installed by
 -- backend/enable_rls.py -- run it after this schema and the create_*/migrate_*
 -- scripts. That script is the single source of truth: it dynamically covers
--- EVERY table with a school_id column with a fail-closed `tenant_isolation`
--- policy (permissive only on the identity/login tables: users, roles, students,
--- staff, audit_logs), keyed on the `app.current_tenant` GUC with an
--- `app.bypass_rls` escape for the platform Super Admin. Keeping the policy DDL
--- in one place avoids the schema/DB drift this hardcoded block used to cause.
+-- EVERY table with a school_id column with a STRICT fail-closed
+-- `tenant_isolation` policy keyed on the `app.current_tenant` GUC, with an
+-- `app.bypass_rls` escape for the platform Super Admin. The pre-auth paths
+-- (login/signup/reset) resolve identity through SECURITY DEFINER `app_*`
+-- lookup functions instead of direct table reads. It also covers the tables
+-- without school_id (schools, token/2FA tables, subscription_plans) and makes
+-- audit_logs append-only for the app role. Keeping the policy DDL in one
+-- place avoids the schema/DB drift this hardcoded block used to cause.
 -- See SECURITY.md (security model) and enable_rls.py.
 
 -- ==========================================
@@ -578,11 +605,13 @@ CREATE TABLE audit_logs (
     summary TEXT,
     content_hash VARCHAR(64),             -- sha256 integrity check
     ip_address VARCHAR(64),
+    request_id VARCHAR(64),               -- X-Request-ID correlation
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX idx_audit_logs_school ON audit_logs(school_id);
 CREATE INDEX idx_audit_logs_action ON audit_logs(action);
 CREATE INDEX idx_audit_logs_created ON audit_logs(created_at);
+CREATE INDEX idx_audit_logs_request ON audit_logs(request_id);
 
 CREATE TABLE password_reset_tokens (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -623,6 +652,7 @@ CREATE TABLE student_documents (
     student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     document_type VARCHAR(100),
     document_url TEXT NOT NULL,
+    storage_key TEXT, -- Cloudinary private-asset key (<public_id>.<ext>), NULL = legacy URL
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -767,6 +797,7 @@ CREATE TABLE resources (
     file_url TEXT,
     file_name VARCHAR(255),
     file_type VARCHAR(100),
+    storage_key TEXT, -- Cloudinary private-asset key (<public_id>.<ext>), NULL = legacy URL
     external_url TEXT,
     target_audience VARCHAR(50) NOT NULL DEFAULT 'All', -- All|Staff|Parents|Students|Specific Class
     target_class_id UUID REFERENCES classes(id) ON DELETE SET NULL,

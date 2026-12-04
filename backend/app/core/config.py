@@ -1,7 +1,7 @@
 import secrets
 from typing import List, Optional, Union
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -9,6 +9,11 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "School ERP SaaS API"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
+
+    # Deployment environment: development | staging | production. Production
+    # refuses to start unless RLS is provably enforced (dedicated non-owner
+    # APP_DB_* role + policies on every tenant table — see app.main lifespan).
+    ENVIRONMENT: str = "development"
 
     # Generated per-process if not supplied via environment. Set SECRET_KEY in
     # the environment / .env to keep issued tokens valid across restarts.
@@ -74,6 +79,9 @@ class Settings(BaseSettings):
     CLOUDINARY_CLOUD_NAME: str = "demo"
     CLOUDINARY_API_KEY: str = "demo_key"
     CLOUDINARY_API_SECRET: str = "demo_secret"
+    # Optional Cloudinary moderation add-on for uploads (e.g. a malware-scanning
+    # add-on tag). Unset by default; see app/utils/cloudinary.py.
+    CLOUDINARY_MODERATION: Optional[str] = None
 
     # Razorpay is configured PER-SCHOOL now (encrypted on the School row), not globally —
     # see app/models/school.py + app/utils/razorpay.get_client().
@@ -93,7 +101,12 @@ class Settings(BaseSettings):
 
     # Fernet key for encrypting PII (Aadhaar/APAAR/PEN) at rest. Blank => store plaintext
     # (dev). Generate: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Format: "<kid>:<fernet-b64>" (e.g. "v1:...") or a bare key (kid "v0").
+    # REQUIRED in production (startup fails without it). See app/core/crypto.py.
     PII_ENCRYPTION_KEY: Optional[str] = None
+    # Previous key during rotation (same format): reads fall back to it while
+    # stored values are re-encrypted. Remove after reencrypt_pii.py --apply.
+    PII_ENCRYPTION_KEY_PREVIOUS: Optional[str] = None
 
     # Label shown in authenticator apps when enrolling 2FA (the otpauth:// issuer).
     TOTP_ISSUER: str = "Educore School ERP"
@@ -105,6 +118,22 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "RS256"
     JWT_PRIVATE_KEY: Optional[str] = None
     JWT_PUBLIC_KEY: Optional[str] = None
+    # Expected token issuer/audience (validated on every decode; override per
+    # deployment so tokens can't be replayed across environments).
+    JWT_ISSUER: str = "erpcore-api"
+    JWT_AUDIENCE: str = "erpcore"
+
+    # Password policy (enforced identically on signup, self-service change,
+    # admin reset, and reset-confirm). 72 = bcrypt's byte limit.
+    PASSWORD_MIN_LENGTH: int = 8
+    PASSWORD_MAX_LENGTH: int = 72
+
+    # Require confirmed TOTP for School Admin / Super Admin logins. When no TOTP
+    # is enrolled, login returns requires_2fa_setup + an MFA token the client
+    # exchanges at /auth/2fa/setup (self-enrollment). OFF by default until the
+    # portals ship the enrollment UX (see docs/AUTHORIZATION.md); enable in
+    # production once they do.
+    REQUIRE_ADMIN_MFA: bool = False
 
     @property
     def jwt_private_key(self) -> str:
@@ -146,12 +175,35 @@ class Settings(BaseSettings):
         )
 
     @property
+    def require_rls(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == "production"
+
+    @model_validator(mode="after")
+    def _production_guards(self):
+        if self.require_rls and self.JWT_ALGORITHM != "RS256":
+            raise ValueError(
+                "JWT_ALGORITHM must be RS256 in production — the HS256 fallback "
+                "(symmetric SECRET_KEY) is dev-only."
+            )
+        return self
+
+    @property
     def app_database_uri(self) -> str:
-        """Connection the running app uses. Falls back to the owner connection
-        unless APP_DB_USER/APP_DB_PASSWORD are set (then RLS is enforced)."""
+        """Connection the running app uses. Uses the dedicated non-owner role
+        when APP_DB_USER/APP_DB_PASSWORD are set (then RLS is enforced).
+
+        In production there is deliberately NO silent fallback to the owner
+        connection (which bypasses RLS): misconfiguration fails fast instead
+        of running unisolated."""
         if self.APP_DB_USER and self.APP_DB_PASSWORD:
             return self._with_ssl(
                 f"postgresql+asyncpg://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+            )
+        if self.require_rls:
+            raise RuntimeError(
+                "APP_DB_USER/APP_DB_PASSWORD are required in production — running as "
+                "the database owner would bypass Row-Level Security. Run enable_rls.py "
+                "and configure the dedicated app role."
             )
         return self.async_database_uri
 

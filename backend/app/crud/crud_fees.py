@@ -166,8 +166,14 @@ class CRUDFeeSchedule(CRUDBase[FeeSchedule, FeeScheduleCreate, dict]):
             ).all()
             already_billed = {(sid, fsid) for sid, fsid in existing_rows}
 
-        # 3. Generate Dues
-        generated_count = 0
+        # 3. Generate Dues. The prefetch skip above handles the sequential
+        # double-run; the ON CONFLICT DO NOTHING below (backed by partial
+        # unique index uq_fee_schedule_billed_once) handles the CONCURRENT
+        # double-submit, which the prefetch cannot see. Either way each
+        # (student, structure, due date) is billed exactly once.
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        rows_to_insert = []
         for student in students:
             concessions = concessions_by_student.get(student.id, [])
 
@@ -188,20 +194,37 @@ class CRUDFeeSchedule(CRUDBase[FeeSchedule, FeeScheduleCreate, dict]):
 
                 net_due = struct.amount - conc_amount
 
-                new_due = FeeSchedule(
-                    school_id=school_id,
-                    student_id=student.id,
-                    fee_structure_id=struct.id,
-                    academic_year_id=academic_year_id,
-                    due_date=due_date,
-                    base_amount=struct.amount,
-                    concession_amount=conc_amount,
-                    net_due_amount=net_due,
-                    amount_paid=0,
-                    status="Pending",
+                rows_to_insert.append(
+                    {
+                        "school_id": school_id,
+                        "student_id": student.id,
+                        "fee_structure_id": struct.id,
+                        "academic_year_id": academic_year_id,
+                        "due_date": due_date,
+                        "base_amount": struct.amount,
+                        "concession_amount": conc_amount,
+                        "net_due_amount": net_due,
+                        "amount_paid": Decimal("0"),
+                        "status": "Pending",
+                    }
                 )
-                db.add(new_due)
-                generated_count += 1
+
+        generated_count = 0
+        if rows_to_insert:
+            res = await db.execute(
+                pg_insert(FeeSchedule)
+                .values(rows_to_insert)
+                .on_conflict_do_nothing(
+                    index_elements=[
+                        "school_id",
+                        "student_id",
+                        "fee_structure_id",
+                        "due_date",
+                    ],
+                    index_where=FeeSchedule.fee_structure_id.isnot(None),
+                )
+            )
+            generated_count = res.rowcount or 0
 
         await db.commit()
         return generated_count
@@ -209,7 +232,8 @@ class CRUDFeeSchedule(CRUDBase[FeeSchedule, FeeScheduleCreate, dict]):
 
 class CRUDFeePayment(CRUDBase[FeeReceipt, dict, dict]):
     async def _generate_receipt_number(self, db: AsyncSession, school_code: str) -> str:
-        # Gap-free, collision-free sequential number from a Postgres sequence.
+        # Unique, roughly-sequential number from a Postgres sequence (NOT
+        # gap-free: nextval gaps on every rollback — uniqueness is the guarantee).
         seq = (await db.execute(text("SELECT nextval('global_receipt_seq')"))).scalar_one()
         return f"RCPT/{school_code}/{str(seq).zfill(6)}"
 
@@ -268,6 +292,11 @@ class CRUDFeePayment(CRUDBase[FeeReceipt, dict, dict]):
             ):
                 raise ValueError("Invalid fee schedule in allocations.")
 
+            # Defense in depth (schemas already require gt=0): a zero or
+            # negative allocation would print a ₹0 receipt or un-credit dues,
+            # since the over-allocation guard below passes for negatives.
+            if alloc.amount <= 0:
+                raise ValueError("Allocation amounts must be positive.")
             remaining_due = sched.net_due_amount - sched.amount_paid
             if alloc.amount > remaining_due:
                 raise ValueError(

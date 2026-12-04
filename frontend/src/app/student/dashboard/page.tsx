@@ -1,19 +1,63 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import api from "@/lib/axios";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { GraduationCap, Book, Calendar, CheckSquare } from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
+
+const isPending = (a: any) => a.status !== "Submitted" && a.status !== "Graded";
+
+const toToday = (t: string) => {
+  // "09:00 AM" -> today's Date (for active/completed slot status)
+  const m = /^(\d{1,2}):(\d{2})\s*([AP]M)$/i.exec((t || "").trim());
+  if (!m) return null;
+  let h = parseInt(m[1], 10) % 12;
+  if (/pm/i.test(m[3])) h += 12;
+  const d = new Date();
+  d.setHours(h, parseInt(m[2], 10), 0, 0);
+  return d;
+};
 
 export default function StudentDashboard() {
   const { data: session } = useSession();
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [pendingHw, setPendingHw] = useState<any[]>([]);
+  const [attendancePct, setAttendancePct] = useState<number | null>(null);
+  const [results, setResults] = useState<any[]>([]);
+  const [todaySlots, setTodaySlots] = useState<any[]>([]);
+  const [notices, setNotices] = useState<any[]>([]);
 
   useEffect(() => {
-    const fetchProfile = async () => {
+    const fetchAll = async () => {
       try {
-        const res = await api.get(`/students/me`);
-        setProfile(res.data?.data);
+        const profileRes = await api.get(`/students/me`);
+        const prof = profileRes.data?.data;
+        setProfile(prof);
+        const [hwRes, attRes, resRes, noticesRes] = await Promise.all([
+          api.get("/academics/homework/me").catch(() => ({ data: { data: [] } })),
+          api.get("/student-portal/attendance").catch(() => ({ data: {} })),
+          api.get("/exams/student/me/results").catch(() => ({ data: { data: [] } })),
+          api.get("/communication/notices?target=Students").catch(() => ({ data: { data: [] } })),
+        ]);
+        setPendingHw((hwRes.data?.data || []).filter(isPending));
+        setAttendancePct(attRes.data?.summary?.percentage ?? null);
+        setResults(resRes.data?.data || []);
+        setNotices((noticesRes.data?.data || []).slice(0, 2));
+        if (prof?.current_class_id && prof?.current_section_id) {
+          try {
+            const ttRes = await api.get(
+              `/academics/timetable/detailed?class_id=${prof.current_class_id}&section_id=${prof.current_section_id}`
+            );
+            const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+            const today = days[new Date().getDay()];
+            const slots = (ttRes.data?.data?.schedule?.[today] || []).filter((s: any) => !s.is_break);
+            setTodaySlots(slots);
+          } catch {
+            setTodaySlots([]);
+          }
+        }
       } catch (err) {
         console.error(err);
       } finally {
@@ -22,12 +66,25 @@ export default function StudentDashboard() {
     };
     if (session) {
       if ((session.user as any)?.id) {
-        fetchProfile();
+        fetchAll();
       } else {
         setLoading(false);
       }
     }
   }, [session]);
+
+  const avgScore =
+    results.length > 0
+      ? Math.round(results.reduce((s, r) => s + (Number(r.percentage) || 0), 0) / results.length)
+      : null;
+  const now = new Date();
+  const slotStatus = (s: any) => {
+    const start = toToday(s.start_time);
+    const end = toToday(s.end_time);
+    if (start && end && now >= start && now <= end) return "active";
+    if (end && now > end) return "completed";
+    return "upcoming";
+  };
 
   return (
     <div className="max-w-7xl mx-auto space-y-8">
@@ -40,8 +97,11 @@ export default function StudentDashboard() {
             Welcome back, {profile?.first_name || "Student"}! 👋
           </h1>
           <p className="text-blue-100 text-lg max-w-2xl">
-            You have <strong className="text-white">2 pending assignments</strong> due this week and
-            your next class is Physics in 45 minutes.
+            You have{" "}
+            <strong className="text-white">
+              {pendingHw.length} pending assignment{pendingHw.length === 1 ? "" : "s"}
+            </strong>{" "}
+            and {todaySlots.length} class{todaySlots.length === 1 ? "" : "es"} today.
           </p>
         </div>
       </div>
@@ -58,10 +118,12 @@ export default function StudentDashboard() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="bg-surface-card p-6 rounded-card shadow-sm border border-border hover:shadow-md transition-shadow group cursor-pointer flex items-center justify-between">
               <div>
-                <p className="text-ink-muted font-medium mb-1">Current GPA</p>
-                <h3 className="font-bold text-3xl text-ink">3.8</h3>
-                <p className="text-emerald-500 text-sm font-medium mt-2 flex items-center gap-1">
-                  ↑ 0.2 from last term
+                <p className="text-ink-muted font-medium mb-1">Average Score</p>
+                <h3 className="font-bold text-3xl text-ink">
+                  {avgScore === null ? "—" : `${avgScore}%`}
+                </h3>
+                <p className="text-ink-muted text-sm font-medium mt-2 flex items-center gap-1">
+                  {results.length === 0 ? "No results published yet" : `Across ${results.length} result${results.length === 1 ? "" : "s"}`}
                 </p>
               </div>
               <div className="w-16 h-16 rounded-card bg-purple-50 flex items-center justify-center group-hover:scale-110 transition-transform">
@@ -72,7 +134,9 @@ export default function StudentDashboard() {
             <div className="bg-surface-card p-6 rounded-card shadow-sm border border-border hover:shadow-md transition-shadow group cursor-pointer flex items-center justify-between">
               <div>
                 <p className="text-ink-muted font-medium mb-1">Attendance</p>
-                <h3 className="font-bold text-3xl text-ink">96%</h3>
+                <h3 className="font-bold text-3xl text-ink">
+                  {attendancePct === null ? "—" : `${attendancePct}%`}
+                </h3>
                 <p className="text-ink-muted text-sm font-medium mt-2 flex items-center gap-1">
                   Target: 85%
                 </p>
@@ -85,9 +149,9 @@ export default function StudentDashboard() {
             <div className="bg-surface-card p-6 rounded-card shadow-sm border border-border hover:shadow-md transition-shadow group cursor-pointer flex items-center justify-between">
               <div>
                 <p className="text-ink-muted font-medium mb-1">Homework</p>
-                <h3 className="font-bold text-3xl text-ink">2</h3>
+                <h3 className="font-bold text-3xl text-ink">{pendingHw.length}</h3>
                 <p className="text-amber-500 text-sm font-medium mt-2 flex items-center gap-1">
-                  Due tomorrow
+                  {pendingHw.length === 0 ? "All caught up" : "Pending"}
                 </p>
               </div>
               <div className="w-16 h-16 rounded-card bg-amber-50 flex items-center justify-center group-hover:scale-110 transition-transform">
@@ -102,44 +166,51 @@ export default function StudentDashboard() {
             <div className="bg-surface-card rounded-card p-6 sm:p-8 shadow-sm border border-border">
               <div className="flex items-center justify-between mb-6">
                 <h3 className="text-xl font-bold text-ink">Today's Schedule</h3>
-                <button className="text-primary-600 text-sm font-semibold hover:underline">
+                <Link
+                  href="/student/timetable"
+                  className="text-primary-600 text-sm font-semibold hover:underline"
+                >
                   View Full
-                </button>
+                </Link>
               </div>
               <div className="space-y-6">
-                {[].map((cls: any, idx: number) => (
-                  <div key={idx} className="flex gap-4 relative">
-                    <div className="w-24 text-right shrink-0">
-                      <span
-                        className={`text-sm font-bold ${cls.status === "active" ? "text-primary-600" : "text-ink-muted"}`}
-                      >
-                        {cls.time}
-                      </span>
+                {todaySlots.map((cls: any, idx: number) => {
+                  const status = slotStatus(cls);
+                  return (
+                    <div key={idx} className="flex gap-4 relative">
+                      <div className="w-24 text-right shrink-0">
+                        <span
+                          className={`text-sm font-bold ${status === "active" ? "text-primary-600" : "text-ink-muted"}`}
+                        >
+                          {cls.start_time}
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <div
+                          className={`w-3 h-3 rounded-full mt-1.5 ${
+                            status === "completed"
+                              ? "bg-border"
+                              : status === "active"
+                                ? "bg-primary-600 ring-4 ring-blue-100"
+                                : "bg-surface"
+                          }`}
+                        ></div>
+                        {idx !== todaySlots.length - 1 && (
+                          <div className="absolute top-4 bottom-[-1.5rem] left-1.5 w-px bg-surface"></div>
+                        )}
+                      </div>
+                      <div className="pb-6">
+                        <h4 className="font-bold text-ink">{cls.subject_name}</h4>
+                        {cls.teacher_name && cls.teacher_name !== "-" && (
+                          <p className="text-sm text-ink-muted">{cls.teacher_name}</p>
+                        )}
+                      </div>
                     </div>
-                    <div className="relative">
-                      <div
-                        className={`w-3 h-3 rounded-full mt-1.5 ${
-                          cls.status === "completed"
-                            ? "bg-border"
-                            : cls.status === "active"
-                              ? "bg-primary-600 ring-4 ring-blue-100"
-                              : "bg-surface"
-                        }`}
-                      ></div>
-                      {idx !== 3 && (
-                        <div className="absolute top-4 bottom-[-1.5rem] left-1.5 w-px bg-surface"></div>
-                      )}
-                    </div>
-                    <div className="pb-6">
-                      <h4
-                        className={`font-bold ${cls.status === "active" ? "text-ink" : "text-ink"}`}
-                      >
-                        {cls.subject}
-                      </h4>
-                      {cls.teacher && <p className="text-sm text-ink-muted">{cls.teacher}</p>}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
+                {todaySlots.length === 0 && (
+                  <p className="text-ink-muted font-medium">No classes scheduled today.</p>
+                )}
               </div>
             </div>
 
@@ -147,34 +218,41 @@ export default function StudentDashboard() {
             <div className="bg-surface-card rounded-card p-6 sm:p-8 shadow-sm border border-border flex flex-col">
               <div className="flex items-center justify-between mb-6">
                 <h3 className="text-xl font-bold text-ink">Upcoming Deadlines</h3>
-                <button className="text-primary-600 text-sm font-semibold hover:underline">
+                <Link
+                  href="/student/homework"
+                  className="text-primary-600 text-sm font-semibold hover:underline"
+                >
                   All Tasks
-                </button>
+                </Link>
               </div>
               <div className="space-y-4 flex-1">
-                <div className="group p-4 rounded-card border border-border hover:border-primary-100 hover:bg-primary-50 transition-colors flex items-start gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
-                    <Book className="w-6 h-6" />
+                {pendingHw.slice(0, 2).map((hw: any) => (
+                  <div
+                    key={hw.id || hw.title}
+                    className="group p-4 rounded-card border border-border hover:border-primary-100 hover:bg-primary-50 transition-colors flex items-start gap-4"
+                  >
+                    <div className="w-12 h-12 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                      <Book className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-ink group-hover:text-primary-700 transition-colors">
+                        {hw.title}
+                      </h4>
+                      <p className="text-sm text-ink-muted mt-1">{hw.subject}{hw.due ? ` • Due ${hw.due}` : ""}</p>
+                    </div>
                   </div>
-                  <div>
-                    <h4 className="font-bold text-ink group-hover:text-primary-700 transition-colors">
-                      Physics Lab Report
-                    </h4>
-                    <p className="text-sm text-ink-muted mt-1">Due Tomorrow, 11:59 PM</p>
+                ))}
+                {pendingHw.length === 0 && (
+                  <div className="group p-4 rounded-card border border-border flex items-start gap-4">
+                    <div className="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                      <CheckSquare className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-ink">All caught up</h4>
+                      <p className="text-sm text-ink-muted mt-1">No pending homework.</p>
+                    </div>
                   </div>
-                </div>
-
-                <div className="group p-4 rounded-card border border-border hover:border-primary-100 hover:bg-primary-50 transition-colors flex items-start gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center shrink-0">
-                    <CheckSquare className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-ink group-hover:text-primary-700 transition-colors">
-                      History Essay Draft
-                    </h4>
-                    <p className="text-sm text-ink-muted mt-1">Due Friday, 5:00 PM</p>
-                  </div>
-                </div>
+                )}
               </div>
             </div>
 
@@ -190,34 +268,30 @@ export default function StudentDashboard() {
                 </a>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-5 rounded-card border border-border hover:border-primary-100 hover:shadow-md transition-all flex flex-col gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 bg-rose-50 text-rose-700 rounded-lg text-xs font-bold uppercase tracking-wider">
-                      Circular
-                    </span>
-                    <span className="text-xs text-ink-faint font-medium ml-auto">
-                      Today, 09:00 AM
-                    </span>
+                {notices.map((n: any) => (
+                  <div
+                    key={n.id}
+                    className="p-5 rounded-card border border-border hover:border-primary-100 hover:shadow-md transition-all flex flex-col gap-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-1 bg-primary-50 text-primary-700 rounded-lg text-xs font-bold uppercase tracking-wider">
+                        {n.category || "Notice"}
+                      </span>
+                      <span className="text-xs text-ink-faint font-medium ml-auto">
+                        {n.created_at
+                          ? formatDistanceToNow(new Date(n.created_at), { addSuffix: true })
+                          : ""}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-ink">{n.title}</h4>
+                    <p className="text-sm text-ink-muted line-clamp-2">{n.body}</p>
                   </div>
-                  <h4 className="font-bold text-ink">Change in Winter Timings</h4>
-                  <p className="text-sm text-ink-muted line-clamp-2">
-                    Starting next Monday, the school will begin at 8:30 AM instead of 8:00 AM due to
-                    the winter season.
+                ))}
+                {notices.length === 0 && (
+                  <p className="text-ink-muted font-medium md:col-span-2">
+                    No notices yet. Check back soon.
                   </p>
-                </div>
-                <div className="p-5 rounded-card border border-border hover:border-primary-100 hover:shadow-md transition-all flex flex-col gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold uppercase tracking-wider">
-                      Announcement
-                    </span>
-                    <span className="text-xs text-ink-faint font-medium ml-auto">Yesterday</span>
-                  </div>
-                  <h4 className="font-bold text-ink">Annual Sports Day Registrations</h4>
-                  <p className="text-sm text-ink-muted line-clamp-2">
-                    Registrations for the Annual Sports Day are now open. Please submit your names
-                    to your class teachers.
-                  </p>
-                </div>
+                )}
               </div>
             </div>
           </div>

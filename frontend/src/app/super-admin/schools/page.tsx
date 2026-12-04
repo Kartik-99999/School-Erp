@@ -2,11 +2,14 @@
 import React, { useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { DataTable } from "@/components/ui/DataTable";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { getSchools, updateSchoolStatus, updateSchool, deleteSchool } from "@/lib/api/superAdmin";
 import { MoreVertical, CheckCircle, XCircle, Clock, Edit, Trash2 } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function SuperAdminSchoolsPage() {
   const [schools, setSchools] = useState<any[]>([]);
+  const [confirmDialog, askConfirm] = useConfirm();
   const [loading, setLoading] = useState(true);
   const [editingSchool, setEditingSchool] = useState<any>(null);
 
@@ -26,29 +29,37 @@ export default function SuperAdminSchoolsPage() {
     loadData();
   }, []);
 
-  const handleStatusChange = async (id: string, status: string) => {
-    if (!confirm(`Change school status to ${status}?`)) return;
-    try {
-      await updateSchoolStatus(id, status);
-      loadData();
-    } catch (e) {
-      alert("Failed to update status");
-    }
+  const handleStatusChange = (id: string, status: string) => {
+    askConfirm({
+      title: `Change school status to ${status}?`,
+      description: "The school's status will be updated immediately.",
+      confirmText: "Change",
+      isDestructive: false,
+      onConfirm: async () => {
+        try {
+          await updateSchoolStatus(id, status);
+          loadData();
+        } catch (e) {
+          toast.error("Failed to update status");
+        }
+      },
+    });
   };
 
-  const handleDelete = async (id: string, name: string) => {
-    if (
-      !confirm(
-        `Are you absolutely sure you want to permanently delete ${name}? This action cannot be undone.`
-      )
-    )
-      return;
-    try {
-      await deleteSchool(id);
-      loadData();
-    } catch (e: any) {
-      alert("Failed to delete school. " + (e.response?.data?.detail || ""));
-    }
+  const handleDelete = (id: string, name: string) => {
+    askConfirm({
+      title: `Permanently delete ${name}?`,
+      description: "Are you absolutely sure? This action cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        try {
+          await deleteSchool(id);
+          loadData();
+        } catch (e: any) {
+          toast.error("Failed to delete school. " + (e.response?.data?.detail || ""));
+        }
+      },
+    });
   };
 
   const handleEditSave = async (e: React.FormEvent) => {
@@ -65,7 +76,7 @@ export default function SuperAdminSchoolsPage() {
       setEditingSchool(null);
       loadData();
     } catch (e: any) {
-      alert("Failed to save changes. " + (e.response?.data?.detail || ""));
+      toast.error("Failed to save changes. " + (e.response?.data?.detail || ""));
     }
   };
 
@@ -158,6 +169,7 @@ export default function SuperAdminSchoolsPage() {
 
   return (
     <div className="pb-12">
+      {confirmDialog}
       <div className="flex justify-between items-start mb-6">
         <PageHeader
           title="Tenant Schools"

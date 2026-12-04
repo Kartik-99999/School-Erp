@@ -7,10 +7,12 @@ import { Input, Label, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Trophy, Plus, Users, Trash2 } from "lucide-react";
 
+import toast from "react-hot-toast";
 interface Sport {
   id: string;
   name: string;
@@ -32,6 +34,7 @@ export default function SportsPage() {
   const [membersFor, setMembersFor] = useState<Sport | null>(null);
   const [members, setMembers] = useState<any[]>([]);
   const [team, setTeam] = useState("");
+  const [confirmDialog, askConfirm] = useConfirm();
   const [position, setPosition] = useState("");
 
   const load = async () => {
@@ -74,14 +77,20 @@ export default function SportsPage() {
       setShowForm(false);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Failed to save sport");
+      toast.error(e.response?.data?.detail || "Failed to save sport");
     }
   };
 
-  const remove = async (s: Sport) => {
-    if (!confirm(`Delete ${s.name}?`)) return;
-    await api.delete(`/activities/sports/${s.id}`);
-    load();
+  const remove = (s: Sport) => {
+    askConfirm({
+      title: `Delete ${s.name}?`,
+      description: "This removes the sport and its memberships. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        await api.delete(`/activities/sports/${s.id}`);
+        load();
+      },
+    });
   };
 
   const openMembers = async (s: Sport) => {
@@ -101,7 +110,7 @@ export default function SportsPage() {
       setMembers(res.data?.data || []);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Could not add student");
+      toast.error(e.response?.data?.detail || "Could not add student");
     }
   };
   const removeMember = async (membershipId: string) => {
@@ -117,12 +126,12 @@ export default function SportsPage() {
       const form = new FormData();
       form.append("file", file);
       const res = await api.post(`/activities/sports/${membersFor.id}/members/bulk`, form);
-      alert(res.data?.message || "Imported");
+      toast.success(res.data?.message || "Imported");
       const r = await api.get(`/activities/sports/${membersFor.id}/members`);
       setMembers(r.data?.data || []);
       load();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Import failed");
+      toast.error(err.response?.data?.detail || "Import failed");
     } finally {
       e.target.value = "";
     }
@@ -130,6 +139,7 @@ export default function SportsPage() {
 
   return (
     <div>
+      {confirmDialog}
       <PageHeader
         title="Sports"
         description="Sports and teams — squads, coaches, and seasons."

@@ -5,12 +5,17 @@ public key, and that tampered or HS256-signed tokens are rejected (no algorithm-
 bypass). Signing keys come from the autouse session fixture in conftest (or .env / CI env).
 """
 
+import jwt
 import pytest
-from jose import JWTError
-from jose import jwt as jose_jwt
 
 from app.core.config import settings
-from app.core.jwt import create_access_token, create_mfa_token, decode_token, verify_mfa_token
+from app.core.jwt import (
+    JWTError,
+    create_access_token,
+    create_mfa_token,
+    decode_token,
+    verify_mfa_token,
+)
 
 
 def test_algorithm_defaults_to_rs256():
@@ -26,12 +31,59 @@ def test_keys_are_asymmetric_pems():
 def test_access_token_signed_with_private_verifies_with_public():
     token = create_access_token(subject="user-1", role="School Admin", school_id=None)
     # Header advertises RS256 (asymmetric), not HS256.
-    assert jose_jwt.get_unverified_header(token)["alg"] == "RS256"
+    assert jwt.get_unverified_header(token)["alg"] == "RS256"
     payload = decode_token(token)  # verifies the signature with the public key
     assert payload["sub"] == "user-1"
     assert payload["role"] == "School Admin"
+    assert payload["purpose"] == "access"
+    assert payload["iss"] == settings.JWT_ISSUER
+    assert payload["aud"] == settings.JWT_AUDIENCE
     # Verifying directly with the public key works too.
-    assert jose_jwt.decode(token, settings.jwt_public_key, algorithms=["RS256"])["sub"] == "user-1"
+    assert (
+        jwt.decode(
+            token,
+            settings.jwt_public_key,
+            algorithms=["RS256"],
+            issuer=settings.JWT_ISSUER,
+            audience=settings.JWT_AUDIENCE,
+        )["sub"]
+        == "user-1"
+    )
+
+
+def test_wrong_purpose_issuer_audience_rejected():
+    access = create_access_token(subject="u", role="Teacher")
+    mfa = create_mfa_token("u")
+    with pytest.raises(JWTError):
+        decode_token(access, purpose="mfa")  # access token as MFA credential
+    with pytest.raises(JWTError):
+        decode_token(mfa)  # MFA token as access credential (default purpose)
+    forged_iss = jwt.encode(
+        {
+            "sub": "u",
+            "role": "Super Admin",
+            "purpose": "access",
+            "iss": "someone-else",
+            "aud": settings.JWT_AUDIENCE,
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(JWTError):
+        decode_token(forged_iss)
+    forged_aud = jwt.encode(
+        {
+            "sub": "u",
+            "role": "Super Admin",
+            "purpose": "access",
+            "iss": settings.JWT_ISSUER,
+            "aud": "someone-else",
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(JWTError):
+        decode_token(forged_aud)
 
 
 def test_tampered_token_is_rejected():
@@ -43,9 +95,8 @@ def test_tampered_token_is_rejected():
 
 def test_hs256_forged_token_is_rejected():
     # A token signed with HS256 must be rejected under RS256-only verification (blocks the
-    # algorithm-confusion bypass). (jose additionally refuses to sign HS256 with a PEM key,
-    # so forging with the public key can't even be attempted — defense in depth.)
-    forged = jose_jwt.encode(
+    # algorithm-confusion bypass).
+    forged = jwt.encode(
         {"sub": "attacker", "role": "Super Admin"}, "attacker-hmac-secret", algorithm="HS256"
     )
     with pytest.raises(JWTError):
@@ -55,7 +106,7 @@ def test_hs256_forged_token_is_rejected():
 
 def test_mfa_token_rs256_roundtrip_and_purpose():
     token = create_mfa_token("user-9")
-    assert jose_jwt.get_unverified_header(token)["alg"] == "RS256"
+    assert jwt.get_unverified_header(token)["alg"] == "RS256"
     assert verify_mfa_token(token) == "user-9"
     # An access token must not validate as an MFA token (purpose claim differs).
     assert verify_mfa_token(create_access_token(subject="user-9", role="Teacher")) is None

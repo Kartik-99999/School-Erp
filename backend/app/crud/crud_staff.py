@@ -5,7 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from app.core.security import generate_random_password, get_password_hash
+from app.core.security import aget_password_hash, generate_random_password
 from app.crud.base import CRUDBase
 from app.models.staff import (
     AttendanceStaff,
@@ -45,7 +45,7 @@ class CRUDStaff(CRUDBase[Staff, StaffCreate, StaffUpdate]):
 
         # 2. Setup User Account with a securely generated one-time password
         raw_password = generate_random_password(10)
-        hashed_pw = get_password_hash(raw_password)
+        hashed_pw = await aget_password_hash(raw_password)
 
         new_user = User(
             school_id=school_uuid, email=obj_in.email, hashed_password=hashed_pw, role_id=role.id

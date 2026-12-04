@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta
 from typing import Any, Optional, Union
 
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError as JWTError
 
 from app.core.config import settings
 
@@ -9,23 +10,46 @@ from app.core.config import settings
 # until the client calls /auth/2fa/verify.
 MFA_TOKEN_EXPIRE_MINUTES = 5
 
+# Token purposes. Access and MFA tokens are different capabilities; the purpose
+# claim is enforced on decode so one can never be replayed as the other.
+PURPOSE_ACCESS = "access"
+PURPOSE_MFA = "mfa"
+
 
 def _sign(claims: dict) -> str:
     """Sign claims with the configured key + algorithm (RS256 private key by default)."""
     return jwt.encode(claims, settings.jwt_private_key, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_token(token: str) -> dict:
+def decode_token(token: str, *, purpose: str = PURPOSE_ACCESS) -> dict:
     """Verify a JWT's signature + claims with the configured public key/algorithm.
 
-    Raises ``jose.JWTError`` on any failure — bad signature, an expired token, or a
-    disallowed algorithm. Because only ``settings.JWT_ALGORITHM`` is accepted, an
-    HS256-signed token is rejected under RS256 (blocks the alg-confusion attack)."""
-    return jwt.decode(token, settings.jwt_public_key, algorithms=[settings.JWT_ALGORITHM])
+    Enforces the expected ``purpose`` plus the configured issuer/audience, so a
+    token minted for another purpose (or another deployment) is rejected even
+    with a valid signature.
+
+    Raises ``jwt.InvalidTokenError`` on any failure — bad signature, an expired
+    token, a disallowed algorithm, or a purpose/issuer/audience mismatch.
+    Because only ``settings.JWT_ALGORITHM`` is accepted, an HS256-signed token
+    is rejected under RS256 (blocks the alg-confusion attack)."""
+    payload = jwt.decode(
+        token,
+        settings.jwt_public_key,
+        algorithms=[settings.JWT_ALGORITHM],
+        issuer=settings.JWT_ISSUER,
+        audience=settings.JWT_AUDIENCE,
+    )
+    if payload.get("purpose") != purpose:
+        raise jwt.InvalidTokenError(f"wrong token purpose (expected {purpose!r})")
+    return payload
 
 
 def create_access_token(
-    subject: Union[str, Any], role: str, school_id: str = None, expires_delta: timedelta = None
+    subject: Union[str, Any],
+    role: str,
+    school_id: str = None,
+    expires_delta: timedelta = None,
+    token_version: int = 0,
 ) -> str:
     if expires_delta:
         expire = datetime.utcnow() + expires_delta
@@ -34,27 +58,46 @@ def create_access_token(
     return _sign(
         {
             "exp": expire,
+            "iss": settings.JWT_ISSUER,
+            "aud": settings.JWT_AUDIENCE,
             "sub": str(subject),
+            "purpose": PURPOSE_ACCESS,
             "role": role,
+            "school_id": str(school_id) if school_id else None,
+            # Session generation: bumped on password change/reset, role change,
+            # and deactivation so outstanding tokens die immediately.
+            "tv": int(token_version),
+        }
+    )
+
+
+def create_mfa_token(subject: Union[str, Any], school_id: Union[str, Any] = None) -> str:
+    """Issue a short-lived token proving step-1 (password) succeeded but 2FA is still
+    pending. Carries ``purpose='mfa'`` so it can never be used as an access token,
+    plus the step-1 school so step-2 can cross-check the account didn't move tenants."""
+    expire = datetime.utcnow() + timedelta(minutes=MFA_TOKEN_EXPIRE_MINUTES)
+    return _sign(
+        {
+            "exp": expire,
+            "iss": settings.JWT_ISSUER,
+            "aud": settings.JWT_AUDIENCE,
+            "sub": str(subject),
+            "purpose": PURPOSE_MFA,
             "school_id": str(school_id) if school_id else None,
         }
     )
 
 
-def create_mfa_token(subject: Union[str, Any]) -> str:
-    """Issue a short-lived token proving step-1 (password) succeeded but 2FA is still
-    pending. Carries ``purpose='mfa'`` so it can never be used as an access token."""
-    expire = datetime.utcnow() + timedelta(minutes=MFA_TOKEN_EXPIRE_MINUTES)
-    return _sign({"exp": expire, "sub": str(subject), "purpose": "mfa"})
+def verify_mfa_token_payload(token: str) -> Optional[dict]:
+    """Return the full payload of a valid MFA token, else ``None`` (expired,
+    tampered, wrong algorithm, or not an MFA-purpose token)."""
+    try:
+        return decode_token(token, purpose=PURPOSE_MFA)
+    except JWTError:
+        return None
 
 
 def verify_mfa_token(token: str) -> Optional[str]:
-    """Return the subject (user id) from a valid MFA token, else ``None`` (expired,
-    tampered, wrong algorithm, or not an MFA-purpose token)."""
-    try:
-        payload = decode_token(token)
-    except JWTError:
-        return None
-    if payload.get("purpose") != "mfa":
-        return None
-    return payload.get("sub")
+    """Return the subject (user id) from a valid MFA token, else ``None``."""
+    payload = verify_mfa_token_payload(token)
+    return payload.get("sub") if payload else None

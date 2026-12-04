@@ -3,12 +3,15 @@ from datetime import date
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
+from app.core.limiter import limiter
+from app.crud.crud_audit import record_audit
 from app.crud.crud_staff import crud_attendance_staff, crud_staff, crud_staff_document
+from app.models.staff import Staff
 from app.schemas.base import APIResponse
 from app.schemas.staff import (
     AttendanceBulkMark,
@@ -19,11 +22,35 @@ from app.schemas.staff import (
     StaffDocumentResponse,
     StaffResponse,
 )
-from app.utils.cloudinary import upload_file
+from app.utils.cloudinary import signed_download_url, upload_private, validate_upload
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+# Staff directory reads are staff-only (bank/phone/address/DOB must never reach
+# student/parent portals). Teachers get a trimmed directory (names + role info);
+# admins/accountants (payroll) see full records.
+STAFF_READ_ROLES = ["School Admin", "Super Admin", "Teacher", "Accountant"]
+_TEACHER_HIDDEN = (
+    "dob",
+    "phone",
+    "address",
+    "bank_account_no",
+    "bank_ifsc",
+    "bank_name",
+)
+
+
+def _directory_view(staff, role: str):
+    if role != "Teacher":
+        return staff
+    trimmed = []
+    for s in staff if isinstance(staff, list) else [staff]:
+        resp = StaffResponse.model_validate(s)
+        trimmed.append(resp.model_copy(update={f: None for f in _TEACHER_HIDDEN}))
+    return trimmed if isinstance(staff, list) else trimmed[0]
+
 
 import io
 from datetime import datetime
@@ -88,10 +115,35 @@ async def bulk_import_staff(
     )
 
 
-@router.get("/", response_model=APIResponse[List[StaffResponse]])
+@router.get("/me", response_model=APIResponse[StaffResponse])
+async def get_my_staff_profile(
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+) -> Any:
+    """The caller's own staff record (for teacher self-service pages).
+    Defined before /{id} so 'me' is never captured as an id."""
+    staff_res = await db.execute(
+        select(Staff).filter(
+            Staff.school_id == UUID(school_id),
+            Staff.user_id == UUID(token_data.user_id),
+        )
+    )
+    staff = staff_res.scalars().first()
+    if not staff:
+        raise HTTPException(status_code=404, detail="Staff profile not found for this user")
+    return APIResponse(success=True, data=staff)
+
+
+@router.get(
+    "/",
+    response_model=APIResponse[List[StaffResponse]],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
 async def read_staff(
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
     department: Optional[str] = None,
     role: Optional[str] = None,
     skip: int = 0,
@@ -113,7 +165,7 @@ async def read_staff(
     query = query.offset(skip).limit(limit)
     result = await db.execute(query)
     staff = result.scalars().all()
-    return APIResponse(success=True, data=staff)
+    return APIResponse(success=True, data=_directory_view(staff, token_data.role))
 
 
 @router.post(
@@ -144,16 +196,21 @@ async def create_staff(
         raise HTTPException(status_code=400, detail="Could not create the staff member.")
 
 
-@router.get("/{id}", response_model=APIResponse[StaffResponse])
+@router.get(
+    "/{id}",
+    response_model=APIResponse[StaffResponse],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
 async def get_staff_profile(
     id: UUID,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     staff = await crud_staff.get(db, id=id, school_id=school_id)
     if not staff:
         raise HTTPException(status_code=404, detail="Staff not found")
-    return APIResponse(success=True, data=staff)
+    return APIResponse(success=True, data=_directory_view(staff, token_data.role))
 
 
 @router.post(
@@ -161,8 +218,10 @@ async def get_staff_profile(
     response_model=APIResponse[StaffDocumentResponse],
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
+@limiter.limit("20/minute")
 async def upload_staff_document(
     id: UUID,
+    request: Request,
     document_type: str = Form(...),
     file: UploadFile = File(...),
     db: AsyncSession = Depends(deps.set_tenant_context),
@@ -173,11 +232,67 @@ async def upload_staff_document(
         raise HTTPException(status_code=404, detail="Staff not found")
 
     content = await file.read()
-    url = upload_file(content, folder=f"school_{school_id}/staff")
+    validate_upload(file.filename, content)
+    storage_key, url = upload_private(content, folder=f"school_{school_id}/staff")
 
-    doc_in = StaffDocumentCreate(staff_id=id, document_type=document_type, document_url=url)
+    doc_in = StaffDocumentCreate(
+        staff_id=id, document_type=document_type, document_url=url, storage_key=storage_key
+    )
     doc = await crud_staff_document.create(db, obj_in=doc_in, school_id=school_id)
     return APIResponse(success=True, data=doc, message="Document uploaded successfully")
+
+
+@router.get(
+    "/{id}/documents/{doc_id}/download",
+    response_model=APIResponse[dict],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
+@limiter.limit("60/minute")
+async def download_staff_document(
+    id: UUID,
+    doc_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+) -> Any:
+    """Mint a short-lived signed download URL for a private staff document
+    (staff-only). Legacy public-URL rows return their stored URL."""
+    from app.models.staff import StaffDocument
+
+    doc = (
+        (
+            await db.execute(
+                select(StaffDocument).filter(
+                    StaffDocument.id == doc_id,
+                    StaffDocument.staff_id == id,
+                    StaffDocument.school_id == UUID(school_id),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    await record_audit(
+        db,
+        action="staff.document_downloaded",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="StaffDocument",
+        entity_id=doc.id,
+        summary=f"Staff document {doc.document_type} downloaded",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    if doc.storage_key:
+        return APIResponse(
+            success=True,
+            data={"download_url": signed_download_url(doc.storage_key), "expires_in": 300},
+        )
+    return APIResponse(success=True, data={"download_url": doc.document_url, "expires_in": None})
 
 
 @router.post(
@@ -206,7 +321,11 @@ async def mark_bulk_attendance(
     )
 
 
-@router.get("/attendance/daily", response_model=APIResponse[List[AttendanceStaffResponse]])
+@router.get(
+    "/attendance/daily",
+    response_model=APIResponse[List[AttendanceStaffResponse]],
+    dependencies=[Depends(deps.require_roles(STAFF_READ_ROLES))],
+)
 async def get_daily_attendance(
     date: date,
     db: AsyncSession = Depends(deps.set_tenant_context),

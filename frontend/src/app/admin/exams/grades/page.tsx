@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { getGradeScales, createGradeScale } from "@/lib/api/exams";
 import { Award, Plus, Trash2, Star } from "lucide-react";
 
+import toast from "react-hot-toast";
 const tabs = [
   { href: "/admin/exams/setup", label: "Configuration" },
   { href: "/admin/exams/marks", label: "Marks Entry" },
@@ -59,7 +60,7 @@ export default function GradeScalesPage() {
   const removeRule = (i: number) => setRules((p) => p.filter((_, idx) => idx !== i));
 
   const handleSave = async () => {
-    if (!name.trim()) return alert("Enter a name for the grade scale.");
+    if (!name.trim()) return toast.error("Enter a name for the grade scale.");
     setSaving(true);
     try {
       await createGradeScale({
@@ -78,7 +79,7 @@ export default function GradeScalesPage() {
       setRules(DEFAULT_RULES);
       load();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to save grade scale.");
+      toast.error(err.response?.data?.detail || "Failed to save grade scale.");
     } finally {
       setSaving(false);
     }

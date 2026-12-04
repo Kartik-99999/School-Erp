@@ -12,6 +12,7 @@ import { getClasses, Class, getAcademicYears } from "@/lib/api/setup";
 import { getExamTypes, createExamType, getExams, createExam } from "@/lib/api/exams";
 import { Calendar, FileText, Settings } from "lucide-react";
 
+import toast from "react-hot-toast";
 const tabs = [
   { href: "/admin/exams/setup", label: "Configuration" },
   { href: "/admin/exams/marks", label: "Marks Entry" },
@@ -74,7 +75,7 @@ export default function ExamSetupPage() {
       setTypeForm({ name: "", weightage_percent: "" });
       loadData();
     } catch {
-      alert("Failed to add exam type");
+      toast.error("Failed to add exam type");
     }
   };
   const handleExamSubmit = async (e: React.FormEvent) => {
@@ -90,7 +91,7 @@ export default function ExamSetupPage() {
       setExamForm({ exam_type_id: "", class_id: "", name: "", start_date: "", end_date: "" });
       loadData();
     } catch {
-      alert("Failed to schedule exam");
+      toast.error("Failed to schedule exam");
     }
   };
 

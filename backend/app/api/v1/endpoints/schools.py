@@ -1,20 +1,25 @@
 import re
-from datetime import date
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
 from app.api import deps
 from app.core.limiter import limiter
-from app.core.security import get_password_hash
+from app.core.security import aget_password_hash, validate_password_policy
 from app.crud.crud_audit import record_audit
-from app.crud.crud_school import crud_school
+from app.db import preauth
+from app.models.fees import FeeReceipt, FeeSchedule
 from app.models.school import School
 from app.models.setup import AcademicYear
+from app.models.staff import Staff
+from app.models.students import Parent, Student, StudentMedical
 from app.models.users import Role, User
 from app.schemas.base import APIResponse
 
@@ -68,35 +73,34 @@ async def signup_school(
         )
     if "@" not in email:
         raise HTTPException(status_code=400, detail="A valid admin email is required.")
-    if len(payload.admin_password or "") < 6:
-        raise HTTPException(status_code=400, detail="Admin password must be at least 6 characters.")
+    try:
+        validate_password_policy(payload.admin_password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     # --- uniqueness (subdomain is unique; user email is globally unique) ---
-    if await crud_school.get_by_subdomain(db, subdomain=subdomain):
+    # Lookups run through SECURITY DEFINER functions: strict fail-closed RLS
+    # hides the schools/users tables until a context exists, and signup (public)
+    # has none yet.
+    if await preauth.school_public(db, subdomain=subdomain):
         raise HTTPException(status_code=409, detail="That subdomain is already taken.")
-    if (await db.execute(select(User).filter(User.email == email))).scalars().first():
+    if await preauth.email_taken(db, email):
         raise HTTPException(status_code=409, detail="An account with that email already exists.")
 
     try:
-        # 1. School
+        # 1. School. The id is minted up front so the session can be scoped to
+        # the new tenant BEFORE the insert — the strict schools policy only
+        # permits inserting the school matching the current context.
         school = School(
+            id=uuid.uuid4(),
             name=payload.school_name.strip(),
             subdomain=subdomain,
             status="Trial",
             contact_email=email,
         )
+        await deps.apply_tenant_context(db, school.id)
         db.add(school)
-        await db.flush()  # populate school.id
-
-        # Scope the rest of this request to the new tenant so the strict RLS
-        # policies (e.g. on academic_years) permit the seed inserts below (and any
-        # post-commit refresh, via the after_begin listener reading session.info).
-        # The signup route is public, so no tenant context exists until now.
-        db.info["rls_tenant"] = str(school.id)
-        await db.execute(
-            text("SELECT set_config('app.current_tenant', :t, true)"),
-            {"t": str(school.id)},
-        )
+        await db.flush()
 
         # 2. Seed default roles; keep the admin role to attach the first user.
         admin_role = None
@@ -112,7 +116,7 @@ async def signup_school(
         admin_user = User(
             school_id=school.id,
             email=email,
-            hashed_password=get_password_hash(payload.admin_password),
+            hashed_password=await aget_password_hash(payload.admin_password),
             role_id=admin_role.id,
         )
         db.add(admin_user)
@@ -162,6 +166,245 @@ async def signup_school(
     )
 
 
+def _export_row(obj: Any, fields: list) -> dict:
+    """Serialize an ORM row through an explicit allowlist (never __dict__ —
+    allowlists are what keep password hashes, TOTP secrets, and integration
+    secrets out of the export even as models gain columns)."""
+    out = {}
+    for f in fields:
+        v = getattr(obj, f, None)
+        if isinstance(v, uuid.UUID):
+            v = str(v)
+        elif isinstance(v, (datetime, date)):
+            v = v.isoformat()
+        elif isinstance(v, Decimal):
+            v = str(v)
+        out[f] = v
+    return out
+
+
+@router.get(
+    "/export",
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
+)
+@limiter.limit("10/hour")
+async def export_tenant_data(
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+) -> Any:
+    """Tenant data export (data portability / account closure): the school's
+    own core records as JSON. Secrets are NEVER included (password hashes,
+    TOTP/recovery secrets, refresh/reset tokens, Razorpay key/webhook
+    secrets); encrypted PII (Aadhaar/APAAR/PEN) IS included decrypted, since
+    that is the tenant's own data being ported. Every export is audited
+    (counts only, no PII in the trail)."""
+    sid = UUID(school_id)
+
+    async def _all(model, order_col=None):
+        q = select(model).filter(model.school_id == sid)
+        if order_col is not None:
+            q = q.order_by(order_col)
+        return (await db.execute(q)).scalars().all()
+
+    school = (await db.execute(select(School).filter(School.id == sid))).scalars().first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    data = {
+        "school": _export_row(
+            school,
+            [
+                "id",
+                "name",
+                "subdomain",
+                "logo_url",
+                "address",
+                "contact_email",
+                "contact_phone",
+                "board_affiliation",
+                "grading_system",
+                "status",
+                "razorpay_key_id",
+                "razorpay_enabled",
+                "whatsapp_enabled",
+                "bank_name",
+                "bank_account_number",
+                "bank_ifsc",
+                "bank_branch",
+                "bank_account_holder",
+                "bank_upi_id",
+                "created_at",
+            ],
+        ),
+        "roles": [_export_row(r, ["id", "name"]) for r in await _all(Role, Role.name)],
+        "users": [
+            _export_row(
+                u,
+                [
+                    "id",
+                    "email",
+                    "role_id",
+                    "is_active",
+                    "is_deleted",
+                    "last_login",
+                    "active_academic_year_id",
+                    "created_at",
+                ],
+            )
+            for u in await _all(User, User.email)
+        ],
+        "parents": [
+            _export_row(
+                p,
+                [
+                    "id",
+                    "user_id",
+                    "father_name",
+                    "father_phone",
+                    "father_email",
+                    "father_occupation",
+                    "mother_name",
+                    "mother_phone",
+                    "mother_email",
+                    "mother_occupation",
+                    "guardian_name",
+                    "guardian_phone",
+                    "guardian_email",
+                    "guardian_relation",
+                    "primary_contact_email",
+                    "address",
+                    "created_at",
+                ],
+            )
+            for p in await _all(Parent)
+        ],
+        "students": [
+            _export_row(
+                st,
+                [
+                    "id",
+                    "user_id",
+                    "parent_id",
+                    "admission_number",
+                    "roll_number",
+                    "date_of_joining",
+                    "first_name",
+                    "last_name",
+                    "dob",
+                    "gender",
+                    "blood_group",
+                    "nationality",
+                    "religion",
+                    "category",
+                    "mother_tongue",
+                    "apaar_id",
+                    "aadhaar_no",
+                    "pen_number",
+                    "photo_url",
+                    "current_class_id",
+                    "current_section_id",
+                    "academic_year_id",
+                    "status",
+                    "created_at",
+                ],
+            )
+            for st in await _all(Student)
+        ],
+        "student_medical": [
+            _export_row(
+                m,
+                [
+                    "id",
+                    "student_id",
+                    "allergies",
+                    "chronic_conditions",
+                    "doctor_name",
+                    "doctor_phone",
+                    "updated_at",
+                ],
+            )
+            for m in await _all(StudentMedical)
+        ],
+        "staff": [
+            _export_row(
+                s,
+                [
+                    "id",
+                    "user_id",
+                    "first_name",
+                    "last_name",
+                    "employee_id",
+                    "designation",
+                    "department",
+                    "dob",
+                    "gender",
+                    "date_of_joining",
+                    "phone",
+                    "address",
+                    "photo_url",
+                    "qualification",
+                    "experience_years",
+                    "created_at",
+                ],
+            )
+            for s in await _all(Staff)
+        ],
+        "fee_schedules": [
+            _export_row(
+                fs,
+                [
+                    "id",
+                    "student_id",
+                    "fee_structure_id",
+                    "academic_year_id",
+                    "due_date",
+                    "base_amount",
+                    "concession_amount",
+                    "net_due_amount",
+                    "amount_paid",
+                    "status",
+                    "label",
+                ],
+            )
+            for fs in await _all(FeeSchedule)
+        ],
+        "fee_receipts": [
+            _export_row(
+                fr,
+                [
+                    "id",
+                    "student_id",
+                    "receipt_number",
+                    "total_amount",
+                    "payment_mode",
+                    "transaction_reference",
+                    "payment_date",
+                    "status",
+                    "remarks",
+                ],
+            )
+            for fr in await _all(FeeReceipt)
+        ],
+    }
+    await record_audit(
+        db,
+        action="school.data_exported",
+        school_id=sid,
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=sid,
+        summary=(
+            "Tenant data export: "
+            + ", ".join(f"{k}={len(v) if isinstance(v, list) else 1}" for k, v in data.items())
+        ),
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return APIResponse(success=True, data=data)
+
+
 @router.get("/lookup/{subdomain}")
 async def lookup_school(
     subdomain: str,
@@ -175,19 +418,19 @@ async def lookup_school(
     deleted subdomains. No authentication — only non-sensitive public fields
     are returned.
     """
-    school = await crud_school.get_by_subdomain(db, subdomain=subdomain.strip().lower())
+    school = await preauth.school_public(db, subdomain.strip().lower())
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     return APIResponse(
         success=True,
         data={
-            "id": str(school.id),
-            "name": school.name,
-            "logo_url": school.logo_url,
-            "subdomain": school.subdomain,
-            "status": school.status,
+            "id": str(school["id"]),
+            "name": school["name"],
+            "logo_url": school["logo_url"],
+            "subdomain": school["subdomain"],
+            "status": school["status"],
             # Board (CBSE/ICSE/State) — public, non-sensitive; shown on the login page
             # so a school's portal identifies the institution, not just the domain.
-            "board_affiliation": school.board_affiliation,
+            "board_affiliation": school["board_affiliation"],
         },
     )

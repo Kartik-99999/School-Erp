@@ -125,13 +125,16 @@ async def app_client():
 
 
 async def test_login_rejects_wrong_school_code(graph, app_client):
-    # An account from a different school is rejected before any token is issued.
+    # An account from a different school is rejected before any token is issued —
+    # with the GENERIC 401 (M1): a distinct status here would be a password
+    # oracle (403 = "password correct, wrong school").
     r = await app_client.post(
         f"{API}/auth/login",
         data={"username": graph["email"], "password": graph["password"]},
         headers={"X-School-Code": "someoneelse"},
     )
-    assert r.status_code == 403, r.text
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"] == "Incorrect email or password"
     # The correct school code logs in.
     r2 = await app_client.post(
         f"{API}/auth/login",

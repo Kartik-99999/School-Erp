@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { createStaff } from "@/lib/api/staff";
 import { Copy } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function NewStaffPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -29,7 +30,7 @@ export default function NewStaffPage() {
       const res = await createStaff(formData);
       setSuccessData(res);
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to add staff");
+      toast.error(err.response?.data?.detail || "Failed to add staff");
     } finally {
       setLoading(false);
     }
@@ -76,7 +77,7 @@ export default function NewStaffPage() {
               navigator.clipboard.writeText(
                 `Email: ${formData.email}\nPassword: ${pw}\nURL: https://school.com/login`
               );
-              alert("Copied to clipboard!");
+              toast.success("Copied to clipboard!");
             }}
             className="absolute top-4 right-4 text-ink-faint hover:text-primary-600 flex flex-col items-center"
           >

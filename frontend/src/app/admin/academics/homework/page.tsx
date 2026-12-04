@@ -7,6 +7,7 @@ import { getClasses, getSectionsForClass, Class, Section } from "@/lib/api/setup
 import { getHomework } from "@/lib/api/academics";
 import { FileText, Calendar, CheckCircle } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function HomeworkAdminPage() {
   const pathname = usePathname();
 
@@ -40,7 +41,7 @@ export default function HomeworkAdminPage() {
       const res = await getHomework(selectedClass, selectedSection);
       setHomework(res.data || []);
     } catch (e) {
-      alert("Failed to load homework");
+      toast.error("Failed to load homework");
     } finally {
       setLoading(false);
     }

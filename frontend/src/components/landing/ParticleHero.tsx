@@ -1,12 +1,44 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import * as THREE from "three";
 
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReduced(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
 // Self-hosted via @fontsource-variable/bricolage-grotesque (imported in app/layout.tsx).
 const WORDMARK_FONT = "800 240px 'Bricolage Grotesque Variable', system-ui, sans-serif";
+
+// Static backdrop shown when WebGL is unavailable (see useWebGLAvailable +
+// the context-lost listener below): same void background + gold glow + brand
+// wordmark, so the hero degrades to a readable still instead of an empty
+// black layer. NOTE: this must be rendered INSTEAD of the Canvas — R3F's
+// `fallback` prop only sets native <canvas> children, which browsers never
+// display, so it cannot carry a WebGL-failure still.
+export function HeroFallback() {
+  return (
+    <div
+      data-testid="hero-fallback"
+      className="flex h-full w-full items-center justify-center bg-void"
+      style={{ background: "radial-gradient(60% 50% at 50% 42%, rgba(233,200,121,0.14), rgba(10,10,11,0) 70%), #0A0A0B" }}
+    >
+      <span className="font-display text-6xl font-extrabold tracking-tight text-warm md:text-7xl">
+        Erpcore
+      </span>
+    </div>
+  );
+}
 
 function buildSprite() {
   const s = 64;
@@ -44,8 +76,14 @@ function sampleText(text: string, worldWidth = 6.6, gap = 4): [number, number, n
   return raw.map(([x, y]) => [(x - cx) * scale, -(y - cy) * scale, (Math.random() - 0.5) * 0.35]);
 }
 
-function Particles() {
+function Particles({ reduced }: { reduced: boolean }) {
   const ref = useRef<THREE.Points>(null!);
+  const invalidate = useThree((s) => s.invalidate);
+  // Late mount (after the brand font loads) needs an explicit frame under
+  // demand frameloop; harmless under always.
+  useEffect(() => {
+    invalidate();
+  }, [invalidate]);
   const { positions, targets, starts, seeds, count, sprite } = useMemo(() => {
     const t = sampleText("Erpcore");
     const count = t.length;
@@ -64,18 +102,25 @@ function Particles() {
     }
     return { positions, targets, starts, seeds, count, sprite: buildSprite() };
   }, []);
+  // R3F auto-disposes attached geometries on unmount, but the canvas texture
+  // is referenced, not attached — release it explicitly.
+  useEffect(() => {
+    return () => sprite.dispose();
+  }, [sprite]);
 
   // Track the cursor globally — the canvas sits behind the content layer, so it never
   // receives its own pointer events. Init far off-screen so there's no hole until you move.
+  // Skipped under reduced motion (no pointer displacement).
   const pointer = useRef({ x: 99, y: 99 });
   useEffect(() => {
+    if (reduced) return;
     const onMove = (e: PointerEvent) => {
       pointer.current.x = (e.clientX / window.innerWidth) * 2 - 1;
       pointer.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
-  }, []);
+  }, [reduced]);
 
   // Particles can mount up to 2.5s after the Canvas (it waits for the brand font), so time the
   // formation from this component's first frame, not from the Canvas clock's start.
@@ -99,17 +144,18 @@ function Particles() {
     const disperseInv = 1 - THREE.MathUtils.clamp(scrollY / (vh * 0.85), 0, 1);
     for (let i = 0; i < count; i++) {
       const sd = seeds[i];
-      let p = THREE.MathUtils.clamp((tt - sd * 1.5) / form, 0, 1);
+      // Reduced motion: fully formed, no scatter/sway/scroll-dispersal.
+      let p = reduced ? 1 : THREE.MathUtils.clamp((tt - sd * 1.5) / form, 0, 1);
       p = p * p * (3 - 2 * p);
-      p *= disperseInv;
+      p *= reduced ? 1 : disperseInv;
       const ix = i * 3, sw = 1 - p;
       const sx = starts[ix] + Math.sin(tt * 0.6 + sd * 40) * sw * 1.5;
       const sy = starts[ix + 1] + Math.cos(tt * 0.5 + sd * 30) * sw * 1.2;
       const sz = starts[ix + 2] + Math.sin(tt * 0.4 + sd * 25) * sw * 1.0;
-      const sh = p * 0.015;
+      const sh = reduced ? 0 : p * 0.015;
       let x = sx + (targets[ix] - sx) * p + Math.sin(tt * 1.7 + sd * 60) * sh;
       let y = sy + (targets[ix + 1] - sy) * p + Math.cos(tt * 1.7 + sd * 55) * sh;
-      if (p > 0.55) {
+      if (p > 0.55 && !reduced) {
         const dx = x - px, dy = y - py;
         const d2 = dx * dx + dy * dy;
         if (d2 < repR2 && d2 > 1e-4) {
@@ -123,8 +169,10 @@ function Particles() {
       arr[ix + 2] = sz + (targets[ix + 2] - sz) * p;
     }
     ref.current.geometry.attributes.position.needsUpdate = true;
-    ref.current.rotation.y = Math.sin(tt * 0.18) * 0.07;
-    ref.current.rotation.x = Math.sin(tt * 0.12) * 0.03;
+    if (!reduced) {
+      ref.current.rotation.y = Math.sin(tt * 0.18) * 0.07;
+      ref.current.rotation.x = Math.sin(tt * 0.12) * 0.03;
+    }
   });
 
   return (
@@ -137,7 +185,7 @@ function Particles() {
   );
 }
 
-function AmbientDust() {
+function AmbientDust({ reduced }: { reduced: boolean }) {
   const ref = useRef<THREE.Points>(null!);
   const { positions, vel, count, sprite } = useMemo(() => {
     const count = 900;
@@ -153,7 +201,17 @@ function AmbientDust() {
     }
     return { positions, vel, count, sprite: buildSprite() };
   }, []);
+  useEffect(() => {
+    return () => sprite.dispose();
+  }, [sprite]);
+  const settled = useRef(false);
   useFrame((state) => {
+    // Reduced motion: render the initial drift field once, then freeze.
+    if (reduced) {
+      if (settled.current) return;
+      settled.current = true;
+      return;
+    }
     const arr = ref.current.geometry.attributes.position.array as Float32Array;
     const t = state.clock.elapsedTime;
     for (let i = 0; i < count; i++) {
@@ -177,10 +235,43 @@ function AmbientDust() {
   );
 }
 
+// Probe once: GPU-blocklisted browsers (or --disable-webgl) get the static
+// fallback instead of mounting a Canvas whose context can never exist.
+function useWebGLAvailable(): boolean | null {
+  const [ok, setOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    try {
+      const cv = document.createElement("canvas");
+      setOk(!!(cv.getContext("webgl2") || cv.getContext("webgl")));
+    } catch {
+      setOk(false);
+    }
+  }, []);
+  return ok;
+}
+
 export default function ParticleHero() {
   // The wordmark is sampled from canvas text once, so wait for the brand font first —
   // otherwise the particles settle into a system-font "Erpcore". Give up after 2.5s.
   const [fontReady, setFontReady] = useState(false);
+  const reduced = usePrefersReducedMotion();
+  const webgl = useWebGLAvailable();
+  // A live context can still die later (driver reset, tab pressure) — drop to
+  // the still instead of freezing on a dead black canvas.
+  const [contextLost, setContextLost] = useState(false);
+  // Pause the render loop while the hero is scrolled out of view: same
+  // visuals, zero GPU when nobody can see it.
+  const wrapRef = useRef<HTMLDivElement>(null!);
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), {
+      threshold: 0,
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   useEffect(() => {
     let done = false;
     const go = () => { if (!done) { done = true; setFontReady(true); } };
@@ -188,13 +279,38 @@ export default function ParticleHero() {
     const t = window.setTimeout(go, 2500);
     return () => { done = true; window.clearTimeout(t); };
   }, []);
+  if (webgl === false || contextLost) {
+    return (
+      <div ref={wrapRef} style={{ width: "100%", height: "100%" }}>
+        <HeroFallback />
+      </div>
+    );
+  }
   return (
-    <Canvas flat dpr={[1, 2]} gl={{ antialias: true, alpha: true }} camera={{ position: [0, 0, 9], fov: 42 }} style={{ width: "100%", height: "100%" }}>
-      {fontReady && <Particles />}
-      <AmbientDust />
-      <EffectComposer>
-        <Bloom intensity={0.7} luminanceThreshold={0.12} luminanceSmoothing={0.42} mipmapBlur radius={0.62} />
-      </EffectComposer>
-    </Canvas>
+    <div ref={wrapRef} style={{ width: "100%", height: "100%" }}>
+      <Canvas
+        flat
+        dpr={[1, 2]}
+        frameloop={reduced || !visible ? "demand" : "always"}
+        // No MSAA on the default framebuffer: EffectComposer renders into its
+        // own multisampled target (8x), so context antialiasing only wastes
+        // memory with zero visual effect.
+        gl={{ antialias: false, alpha: true, powerPreference: "high-performance" }}
+        camera={{ position: [0, 0, 9], fov: 42 }}
+        style={{ width: "100%", height: "100%" }}
+        onCreated={({ gl }) => {
+          gl.domElement.addEventListener("webglcontextlost", (e) => {
+            e.preventDefault();
+            setContextLost(true);
+          });
+        }}
+      >
+        {fontReady && <Particles reduced={reduced} />}
+        <AmbientDust reduced={reduced} />
+        <EffectComposer>
+          <Bloom intensity={0.7} luminanceThreshold={0.12} luminanceSmoothing={0.42} mipmapBlur radius={0.62} />
+        </EffectComposer>
+      </Canvas>
+    </div>
   );
 }

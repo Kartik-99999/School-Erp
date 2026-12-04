@@ -16,6 +16,7 @@ class AuditLogResponse(BaseModel):
     entity_id: Optional[UUID] = None
     summary: Optional[str] = None
     ip_address: Optional[str] = None
+    request_id: Optional[str] = None
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
 

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { Images, X } from "lucide-react";
 import { getGalleries, getGallery, Gallery, GalleryDetail } from "@/lib/api/galleries";
 
+import toast from "react-hot-toast";
 const fmt = (d?: string | null) =>
   d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
 
@@ -37,7 +38,7 @@ export default function GalleriesPanel() {
       setAlbum(await getGallery(id));
     } catch (e) {
       console.error("Failed to open album", e);
-      alert("Couldn't open this album. Please try again.");
+      toast.error("Couldn't open this album. Please try again.");
     } finally {
       setAlbumLoading(false);
     }

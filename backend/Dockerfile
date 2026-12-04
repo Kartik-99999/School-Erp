@@ -1,17 +1,16 @@
 # syntax=docker/dockerfile:1
 # Backend (FastAPI, async) — gunicorn + uvicorn workers, non-root.
-# python:3.9-slim-bullseye is multi-arch, so this builds natively on ARM64 (Oracle Cloud A1/Ampere);
-# the WeasyPrint libs below resolve on arm64 too. Cross-build from x86: docker buildx --platform linux/arm64.
+# python:3.12-slim-bookworm is multi-arch (ARM64/x86) and matches CI + local dev.
 # Build context = repo ROOT (the image needs backend/ AND db/schema.sql for the bring-up job):
 #   docker build -f backend/Dockerfile -t <registry>/erp-backend:<tag> .
-FROM python:3.9-slim-bullseye
+FROM python:3.12-slim-bookworm
 
 # WeasyPrint (PDF receipts / report cards) renders via Pango/cairo/gdk-pixbuf at runtime.
 # Without these the app still boots (WeasyPrint is imported lazily and fails closed -> PDF
-# endpoints 503); install them so PDFs work. Names are for Debian 11 (bullseye).
+# endpoints 503); install them so PDFs work. Names are for Debian 12 (bookworm).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf2.0-0 \
-        libffi7 shared-mime-info fonts-dejavu-core \
+        libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 \
+        libffi8 shared-mime-info fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \
@@ -36,6 +35,8 @@ USER appuser
 # gunicorn process manager + uvicorn (ASGI/async) workers. Tune count via WEB_CONCURRENCY.
 ENV PORT=8000 WEB_CONCURRENCY=4
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').getcode()==200 else 1)"
+# /readyz (not /health): traffic only flows once the DB answers AND the schema is at
+# the Alembic head, so freshly deployed containers wait for migrations.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/readyz')); raise SystemExit(0 if d.get('ready') else 1)"
 CMD ["sh", "-c", "exec gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w ${WEB_CONCURRENCY} -b 0.0.0.0:${PORT} --timeout 120 --graceful-timeout 30 --keep-alive 5 --access-logfile - --error-logfile -"]

@@ -7,6 +7,7 @@ import { getClasses, getSubjects, Class, Subject, getAcademicYears } from "@/lib
 import { getSyllabus, createSyllabusChapter } from "@/lib/api/academics";
 import { Plus, Book } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function SyllabusPage() {
   const pathname = usePathname();
 
@@ -58,7 +59,7 @@ export default function SyllabusPage() {
       setForm({ chapter_name: "", description: "", order_index: chapters.length + 1 });
       loadSyllabus();
     } catch (err) {
-      alert("Failed to add chapter");
+      toast.error("Failed to add chapter");
     }
   };
 

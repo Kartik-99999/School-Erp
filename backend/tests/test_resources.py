@@ -135,7 +135,11 @@ async def _login(ac, email, pw):
 
 
 async def test_teacher_upload_happy_path(seeded, app_client, monkeypatch):
-    monkeypatch.setattr(resmod, "upload_file", lambda content, folder: "https://cdn.test/notes.pdf")
+    monkeypatch.setattr(
+        resmod,
+        "upload_private",
+        lambda content, folder: ("pub123.pdf", "https://cdn.test/notes.pdf"),
+    )
     h = await _login(app_client, seeded["teacher"], seeded["pw"])
     r = await app_client.post(
         f"{API}/resources",
@@ -151,7 +155,9 @@ async def test_teacher_upload_happy_path(seeded, app_client, monkeypatch):
 
 
 async def test_bad_file_type_rejected(seeded, app_client, monkeypatch):
-    monkeypatch.setattr(resmod, "upload_file", lambda content, folder: "https://cdn.test/x")
+    monkeypatch.setattr(
+        resmod, "upload_private", lambda content, folder: ("pubx.pdf", "https://cdn.test/x")
+    )
     h = await _login(app_client, seeded["teacher"], seeded["pw"])
     r = await app_client.post(
         f"{API}/resources",

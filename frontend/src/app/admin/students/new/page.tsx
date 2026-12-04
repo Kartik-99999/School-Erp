@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StudentForm, emptyStudentForm } from "@/components/students/StudentForm";
 import { createStudent } from "@/lib/api/students";
 
+import toast from "react-hot-toast";
 function NewStudentInner() {
   const router = useRouter();
   const enquiryId = useSearchParams().get("enquiry_id");
@@ -21,7 +22,7 @@ function NewStudentInner() {
         submitLabel="Register Student"
         onSubmit={async (payload) => {
           await createStudent({ ...payload, enquiry_id: enquiryId || undefined });
-          alert("Student created. A parent portal account was generated.");
+          toast.success("Student created. A parent portal account was generated.");
           router.push("/admin/students");
         }}
       />

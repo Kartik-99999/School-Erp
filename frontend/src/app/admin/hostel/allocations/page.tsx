@@ -4,17 +4,20 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { DataTable } from "@/components/ui/DataTable";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { getRooms, getAllocations, assignRoom, vacateRoom } from "@/lib/api/hostel";
 import { getStudents, Student } from "@/lib/api/students";
 import { getAcademicYears } from "@/lib/api/setup";
 import { Search, UserPlus, LogOut } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function HostelAllocationsPage() {
   const pathname = usePathname();
 
   const [activeYearId, setActiveYearId] = useState("");
   const [allocations, setAllocations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [confirmDialog, askConfirm] = useConfirm();
 
   // Assignment Context
   const [isAssignMode, setIsAssignMode] = useState(false);
@@ -58,27 +61,33 @@ export default function HostelAllocationsPage() {
         room_id: selectedRoom,
         academic_year_id: activeYearId,
       });
-      alert("Student allocated successfully!");
+      toast.success("Student allocated successfully!");
       setIsAssignMode(false);
       setSelectedStudent(null);
       setSelectedRoom("");
       setSearchStudent("");
       loadData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to allocate room. Ensure room has capacity.");
+      toast.error(err.response?.data?.detail || "Failed to allocate room. Ensure room has capacity.");
     } finally {
       setAssigning(false);
     }
   };
 
-  const handleVacate = async (allocId: string) => {
-    if (!confirm("Are you sure you want to vacate this room?")) return;
-    try {
-      await vacateRoom(allocId);
-      loadData();
-    } catch (err) {
-      alert("Failed to vacate room.");
-    }
+  const handleVacate = (allocId: string) => {
+    askConfirm({
+      title: "Vacate this room?",
+      description: "The student will be unassigned from this room.",
+      confirmText: "Vacate",
+      onConfirm: async () => {
+        try {
+          await vacateRoom(allocId);
+          loadData();
+        } catch (err) {
+          toast.error("Failed to vacate room.");
+        }
+      },
+    });
   };
 
   const filteredStudents =
@@ -131,6 +140,7 @@ export default function HostelAllocationsPage() {
 
   return (
     <div className="pb-12">
+      {confirmDialog}
       <div className="flex gap-4 border-b mb-6 pb-2">
         <Link
           href="/admin/hostel/rooms"

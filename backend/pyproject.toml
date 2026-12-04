@@ -1,6 +1,6 @@
 [tool.black]
 line-length = 100
-target-version = ["py39"]
+target-version = ["py312"]
 extend-exclude = '''
 /(
   | venv
@@ -15,7 +15,7 @@ skip = ["venv", ".venv"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py39"
+target-version = "py312"
 extend-exclude = ["venv", ".venv"]
 
 [tool.ruff.lint]
@@ -26,3 +26,12 @@ ignore = [
     "E712",  # `== True/False` is the required SQLAlchemy filter idiom, not a bug
     "E402",  # module-level imports placed after code = intentional lazy imports here
 ]
+
+[tool.coverage.run]
+# SQLAlchemy's async engine hops greenlets on every await; without greenlet
+# concurrency coverage silently drops executed lines (massively understated %).
+concurrency = ["thread", "greenlet"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

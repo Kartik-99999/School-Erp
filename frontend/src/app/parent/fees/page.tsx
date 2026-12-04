@@ -5,6 +5,7 @@ import api from "@/lib/axios";
 import { getFees } from "@/lib/api/studentPortal";
 import { useChildren, ChildPicker } from "@/components/parent/ChildPicker";
 
+import toast from "react-hot-toast";
 const inr = (n: number) =>
   `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
 const fmt = (d?: string | null) =>
@@ -44,7 +45,7 @@ export default function ParentFeesPage() {
       window.open(url, "_blank");
     } catch (e) {
       console.error("Failed to open receipt", e);
-      alert("Couldn't open the receipt. Please try again.");
+      toast.error("Couldn't open the receipt. Please try again.");
     }
   };
 

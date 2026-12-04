@@ -4,6 +4,7 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../auth/AuthContext";
 import { addNotificationTapListener, registerForPush } from "../lib/push";
+import { handleNotificationTap } from "../lib/linking";
 import LoginScreen from "../screens/LoginScreen";
 import HomeScreen from "../screens/HomeScreen";
 import OverviewScreen from "../screens/OverviewScreen";
@@ -164,11 +165,12 @@ export default function RootNavigator() {
     if (session) registerForPush();
   }, [session]);
 
-  // Handle notification taps (deep-linking is a documented TODO in lib/push).
+  // Notification taps navigate to the payload target (see lib/deeplink.ts
+  // for the payload contract). Dropped gracefully when signed out.
   React.useEffect(() => {
-    const unsub = addNotificationTapListener(() => {});
+    const unsub = addNotificationTapListener((data) => handleNotificationTap(data, !!session));
     return unsub;
-  }, []);
+  }, [session]);
 
   return (
     <RootStack.Navigator screenOptions={{ headerShown: false }}>

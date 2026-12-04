@@ -7,10 +7,12 @@ import { Input, Label } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Shield, Plus, Trophy, Users, Trash2, Award } from "lucide-react";
 
+import toast from "react-hot-toast";
 interface House {
   id: string;
   name: string;
@@ -34,6 +36,7 @@ export default function HousesPage() {
   const [pointsReason, setPointsReason] = useState("");
   const [membersFor, setMembersFor] = useState<House | null>(null);
   const [members, setMembers] = useState<any[]>([]);
+  const [confirmDialog, askConfirm] = useConfirm();
 
   const load = async () => {
     setLoading(true);
@@ -74,14 +77,20 @@ export default function HousesPage() {
       setShowForm(false);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Failed to save house");
+      toast.error(e.response?.data?.detail || "Failed to save house");
     }
   };
 
-  const remove = async (h: House) => {
-    if (!confirm(`Delete ${h.name}? This removes its points and memberships.`)) return;
-    await api.delete(`/activities/houses/${h.id}`);
-    load();
+  const remove = (h: House) => {
+    askConfirm({
+      title: `Delete ${h.name}?`,
+      description: "This removes its points and memberships. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        await api.delete(`/activities/houses/${h.id}`);
+        load();
+      },
+    });
   };
 
   const award = async () => {
@@ -122,12 +131,12 @@ export default function HousesPage() {
       const form = new FormData();
       form.append("file", file);
       const res = await api.post(`/activities/houses/${membersFor.id}/members/bulk`, form);
-      alert(res.data?.message || "Imported");
+      toast.success(res.data?.message || "Imported");
       const r = await api.get(`/activities/houses/${membersFor.id}/members`);
       setMembers(r.data?.data || []);
       load();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Import failed");
+      toast.error(err.response?.data?.detail || "Import failed");
     } finally {
       e.target.value = "";
     }
@@ -135,6 +144,7 @@ export default function HousesPage() {
 
   return (
     <div>
+      {confirmDialog}
       <PageHeader
         title="Houses"
         description="The house system — assign students, track house points, and crown the winners."

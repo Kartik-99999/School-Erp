@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { DollarSign, CreditCard, Clock, FileText, ExternalLink, Landmark } from "lucide-react";
+import toast from "react-hot-toast";
 import {
   getMyFees,
   initiateOnlinePayment,
@@ -63,7 +64,7 @@ export default function StudentFeesPage() {
       .filter((d) => d.status !== "Paid" && Number(d.balance) > 0)
       .map((d) => ({ fee_schedule_id: d.id, amount: Number(d.balance) }));
     const total = allocations.reduce((s, a) => s + a.amount, 0);
-    if (total <= 0) return alert("You have no outstanding dues.");
+    if (total <= 0) return toast.error("You have no outstanding dues.");
 
     setPaying(true);
     try {
@@ -72,7 +73,7 @@ export default function StudentFeesPage() {
       const keyId = init.data.key_id;
       const ok = await loadRazorpay();
       if (!ok) {
-        alert("Could not load the payment gateway. Check your connection.");
+        toast.error("Could not load the payment gateway. Check your connection.");
         setPaying(false);
         return;
       }
@@ -91,10 +92,10 @@ export default function StudentFeesPage() {
               razorpay_signature: resp.razorpay_signature,
               student_id: studentId,
             });
-            alert("Payment successful! Your dues have been updated.");
+            toast.success("Payment successful! Your dues have been updated.");
             await load();
           } catch (e: any) {
-            alert(e?.response?.data?.detail || "Payment verification failed.");
+            toast.error(e?.response?.data?.detail || "Payment verification failed.");
           } finally {
             setPaying(false);
           }
@@ -106,7 +107,7 @@ export default function StudentFeesPage() {
       // Note: do NOT reset `paying` here — the checkout modal is now open.
       // It's reset on dismiss, on verify completion, or in the catch below.
     } catch (e: any) {
-      alert(
+      toast.error(
         e?.response?.data?.detail ||
           "Online payments are not configured. Please contact the office."
       );

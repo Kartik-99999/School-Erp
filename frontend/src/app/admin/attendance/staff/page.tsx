@@ -10,6 +10,7 @@ import { getStaff, Staff } from "@/lib/api/staff";
 import { getStaffDailyAttendance, markStaffBulkAttendance } from "@/lib/api/attendance";
 import { Save, Users } from "lucide-react";
 
+import toast from "react-hot-toast";
 const STATUSES = ["Present", "Absent", "Half Day", "Leave"];
 const statusStyle: Record<string, string> = {
   Present: "bg-success-bg text-success-text border-success-border",
@@ -54,7 +55,7 @@ export default function StaffAttendancePage() {
       setStaffList(stds);
       setAttendanceData(newAttData);
     } catch (err) {
-      alert("Failed to load data");
+      toast.error("Failed to load data");
     } finally {
       setLoading(false);
     }
@@ -86,9 +87,9 @@ export default function StaffAttendancePage() {
         remarks: attendanceData[staff_id].remarks,
       }));
       await markStaffBulkAttendance({ date: targetDate, attendance_records: records });
-      alert("Staff attendance saved.");
+      toast.success("Staff attendance saved.");
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to save attendance");
+      toast.error(err.response?.data?.detail || "Failed to save attendance");
     } finally {
       setSaving(false);
     }

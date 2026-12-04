@@ -80,3 +80,18 @@
     @apply bg-surface text-ink font-sans antialiased;
   }
 }
+
+/* Honor the OS reduced-motion setting for all CSS animations/transitions
+   (skeleton shimmer, toasts, hover transitions). JS-driven motion is gated
+   separately: framer-motion via MotionConfig reducedMotion="user", and the
+   Three.js hero freezes to a static frame (see ParticleHero). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

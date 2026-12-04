@@ -1,16 +1,14 @@
 from typing import Any, List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
 from app.api import deps
-from app.crud.crud_setup import crud_academic_year
-from app.models.users import User
 from app.schemas.base import APIResponse
 from app.schemas.setup import AcademicYearCreate, AcademicYearResponse
+from app.services import academic_years as academic_years_service
 
 router = APIRouter()
 
@@ -22,7 +20,7 @@ async def read_academic_years(
     skip: int = 0,
     limit: int = 100,
 ) -> Any:
-    years = await crud_academic_year.get_multi(db, skip=skip, limit=limit, school_id=school_id)
+    years = await academic_years_service.list_years(db, school_id, skip, limit)
     return APIResponse(success=True, data=years)
 
 
@@ -38,7 +36,7 @@ async def create_academic_year(
     school_id: str = Depends(deps.get_current_tenant_id),
     year_in: AcademicYearCreate,
 ) -> Any:
-    year = await crud_academic_year.create(db, obj_in=year_in, school_id=school_id)
+    year = await academic_years_service.create_year(db, school_id, year_in)
     return APIResponse(success=True, data=year, message="Academic Year created successfully")
 
 
@@ -53,12 +51,7 @@ async def get_active_academic_year(
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     """The user's selected active academic year (per-user setting), or null."""
-    user = (
-        (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
-        .scalars()
-        .first()
-    )
-    active = str(user.active_academic_year_id) if user and user.active_academic_year_id else None
+    active = await academic_years_service.get_active_year_id(db, token_data)
     return APIResponse(success=True, data={"active_academic_year_id": active})
 
 
@@ -72,21 +65,11 @@ async def set_active_academic_year(
     """Persist the user's active academic year. The year must belong to the caller's
     school (tenant-checked). Year-scoped reads can honor users.active_academic_year_id
     (or a ?academic_year_id= param)."""
-    year = await crud_academic_year.get(db, id=body.academic_year_id, school_id=school_id)
-    if not year:
-        raise HTTPException(status_code=404, detail="Academic year not found for this school.")
-    user = (
-        (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
-        .scalars()
-        .first()
+    active = await academic_years_service.set_active_year_id(
+        db, school_id, token_data, body.academic_year_id
     )
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    user.active_academic_year_id = body.academic_year_id
-    db.add(user)
-    await db.commit()
     return APIResponse(
         success=True,
-        data={"active_academic_year_id": str(body.academic_year_id)},
+        data={"active_academic_year_id": active},
         message="Active academic year updated.",
     )

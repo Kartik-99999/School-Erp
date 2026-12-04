@@ -9,9 +9,10 @@ merged change.
 
 ## 1. Prerequisites
 
-- **Python 3.9+** (CI runs 3.9 — don't use syntax newer than that)
-- **Node 18+**
-- **PostgreSQL 14+** (production runs 15)
+- **Python 3.12** (same version in local dev, CI, and Docker — follow
+  `backend/requirements*.txt` lockfiles; don't use syntax newer than 3.12)
+- **Node 24** (same version in CI and Docker)
+- **PostgreSQL 15** (production, CI service, and Docker agree on 15)
 
 ## 2. Local setup
 
@@ -23,35 +24,42 @@ python -m venv venv
 ./venv/bin/pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-Create `backend/.env`:
+Copy `backend/.env.example` to `backend/.env`:
 
 | Variable | Purpose |
 |----------|---------|
 | `SECRET_KEY` | JWT / crypto secret (generate a random one) |
-| `POSTGRES_SERVER` / `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Database connection (defaults: `localhost` / `postgres` / `postgres` / `school_erp`) |
+| `ENVIRONMENT` | `development` / `staging` / `production` (production enforces RLS + RS256 + encryption keys at startup) |
+| `POSTGRES_*` | Database connection (defaults: `localhost` / `postgres` / `postgres` / `school_erp` / `5432`) |
+| `APP_DB_USER` / `APP_DB_PASSWORD` | Non-owner role the app connects as so RLS is enforced (blank = owner, dev only) |
+| `JWT_ALGORITHM` / `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` | RS256 JWT signing (generate via `python generate_jwt_keys.py --env`) |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | Expected issuer/audience, validated on every decode |
+| `PII_ENCRYPTION_KEY` (+ `_PREVIOUS` during rotation) | Fernet key for Aadhaar/APAAR/PEN + integration secrets (required in production) |
+| `REQUIRE_ADMIN_MFA` | Require confirmed TOTP for admin logins (default `false` until portals ship enrollment UX) |
 | `BACKEND_CORS_ORIGINS` | Comma-separated allowed origins |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Payments (optional locally) |
+| `CLOUDINARY_*` | Document uploads (optional locally) |
 | `TWILIO_*` | WhatsApp (optional locally) |
-| `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | Image uploads (optional locally) |
+| `SMTP_*` | Email (blank host = log instead of send, dev mock) |
+
+Razorpay is configured **per school** in the app (School Settings → Payment
+Gateway), not via env — each school collects into its own account.
 
 ### Database
 
-Apply the schema, then the idempotent additive scripts (safe to re-run):
+Apply the schema, then run the versioned migrations (the baseline revision is
+idempotent, safe to re-run):
 
 ```bash
 psql -U postgres -d school_erp -f db/schema.sql
 cd backend
-PYTHONPATH=. ./venv/bin/python create_academics_tables.py
-PYTHONPATH=. ./venv/bin/python create_student_portal_tables.py
-PYTHONPATH=. ./venv/bin/python create_messaging_tables.py
-PYTHONPATH=. ./venv/bin/python create_feature_tables.py
-PYTHONPATH=. ./venv/bin/python migrate_db_hardening.py
-PYTHONPATH=. ./venv/bin/python enable_rls.py
+PYTHONPATH=. ./venv/bin/python -m alembic upgrade head   # tables + RLS policies
 ```
 
-> There is **no Alembic**. Schema changes are hand-written DDL in `db/schema.sql`
-> plus an idempotent `create_*`/`migrate_*` script so existing databases can
-> catch up. If you add tables/columns, do both.
+> Schema changes are **Alembic revisions** in `backend/alembic/versions/` —
+> hand-written DDL against `db/schema.sql` conventions, idempotent where an
+> existing database may already have the object. New tenant-scoped tables must
+> also get an RLS policy in `enable_rls.py` (the baseline re-applies it). See
+> [`docs/MIGRATIONS.md`](./docs/MIGRATIONS.md).
 
 ### Frontend
 
@@ -86,15 +94,16 @@ that school's portal.
 CI will reject anything that fails these, so run them locally first.
 
 ```bash
-# Backend: format, lint, test
+# Backend: format, lint, test (DB-backed tests skip cleanly without Postgres)
 cd backend
-./venv/bin/isort app tests
-./venv/bin/black app tests
-./venv/bin/ruff check app
+./venv/bin/isort alembic app tests *.py
+./venv/bin/black alembic app tests *.py
+./venv/bin/ruff check alembic app tests *.py
 PYTHONPATH=. ./venv/bin/python -m pytest
 
-# Frontend: type-check + build
+# Frontend: test + type-check + build (tsc BEFORE build: build rewrites .next/types)
 cd frontend
+npm test
 npx tsc --noEmit
 npx next build
 ```

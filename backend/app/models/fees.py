@@ -1,5 +1,5 @@
-from sqlalchemy import Column, Date, DateTime, ForeignKey, Numeric, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.sql import func
 
 from app.models.base import Base
@@ -92,6 +92,36 @@ class FeePayment(Base):
     )
     amount_allocated = Column(Numeric(10, 2), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
+
+
+class PaymentIntent(Base):
+    """Durable record of an initiated online payment (one row per Razorpay order).
+
+    The browser callback and the async webhook race to settle the same order;
+    both lock THIS row (SELECT ... FOR UPDATE) and transition it, so exactly
+    one of them records the receipt. Statuses: pending (order not yet created
+    at Razorpay) -> created -> settled | failed | expired. A settled intent
+    points at its receipt; settling is idempotent on the intent row.
+    """
+
+    __tablename__ = "payment_intents"
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=func.uuid_generate_v4())
+    school_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    student_id = Column(
+        UUID(as_uuid=True), ForeignKey("students.id", ondelete="CASCADE"), nullable=False
+    )
+    razorpay_order_id = Column(String(100), nullable=True, index=True)
+    amount_paise = Column(Integer, nullable=False)
+    allocations = Column(JSONB, nullable=False)  # [{fee_schedule_id, amount(str INR)}]
+    status = Column(String(20), nullable=False, server_default="pending")
+    receipt_id = Column(UUID(as_uuid=True), ForeignKey("fee_receipts.id"), nullable=True)
+    created_by = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+    )
 
 
 class ChequeBounce(Base):

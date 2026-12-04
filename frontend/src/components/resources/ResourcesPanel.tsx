@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { FolderOpen, Upload, Trash2, ExternalLink, Download, FileText } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input, Label, Textarea, Select } from "@/components/ui/Input";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { listResources, createResource, deleteResource, type Resource } from "@/lib/api/resources";
 import { getClasses, getSubjects, type Class, type Subject } from "@/lib/api/setup";
 
@@ -32,6 +33,7 @@ const blankForm = {
  */
 export default function ResourcesPanel({ canManage = false }: { canManage?: boolean }) {
   const [items, setItems] = useState<Resource[]>([]);
+  const [confirmDialog, askConfirm] = useConfirm();
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
@@ -116,18 +118,25 @@ export default function ResourcesPanel({ canManage = false }: { canManage?: bool
     }
   };
 
-  const remove = async (id: string) => {
-    if (typeof window !== "undefined" && !window.confirm("Delete this resource?")) return;
-    try {
-      await deleteResource(id);
-      await load(filter);
-    } catch (e: any) {
-      setError(e?.response?.data?.detail || "Couldn't delete the resource.");
-    }
+  const remove = (id: string) => {
+    askConfirm({
+      title: "Delete this resource?",
+      description: "The resource will be permanently removed. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        try {
+          await deleteResource(id);
+          await load(filter);
+        } catch (e: any) {
+          setError(e?.response?.data?.detail || "Couldn't delete the resource.");
+        }
+      },
+    });
   };
 
   return (
     <div className="max-w-5xl space-y-6">
+      {confirmDialog}
       <div>
         <h2 className="text-2xl font-bold text-ink flex items-center gap-2">
           <FolderOpen className="w-6 h-6 text-primary-600" /> Resources

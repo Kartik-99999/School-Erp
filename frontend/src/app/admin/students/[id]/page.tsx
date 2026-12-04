@@ -5,6 +5,8 @@ import api from "@/lib/axios";
 import { Modal } from "@/components/ui/Modal";
 import { Input, Label } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { useConfirm } from "@/components/ui/useConfirm";
+import toast from "react-hot-toast";
 import {
   ArrowLeft,
   Edit,
@@ -25,6 +27,7 @@ export default function StudentProfileDeepDive() {
   const { id } = useParams();
   const router = useRouter();
   const [student, setStudent] = useState<any>(null);
+  const [confirmDialog, askConfirm] = useConfirm();
   const [activities, setActivities] = useState<any>(null);
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,7 +52,7 @@ export default function StudentProfileDeepDive() {
         .catch(() => setActivities(null));
     } catch (err) {
       console.error(err);
-      alert("Failed to load student profile");
+      toast.error("Failed to load student profile");
       router.push("/admin/students");
     } finally {
       setLoading(false);
@@ -67,7 +70,7 @@ export default function StudentProfileDeepDive() {
 
   const handleUploadDocument = async () => {
     if (!docType.trim() || (!docFile && !docUrl.trim())) {
-      return alert("Enter a document type and choose a file or paste a URL.");
+      return toast.error("Enter a document type and choose a file or paste a URL.");
     }
     setUploading(true);
     try {
@@ -82,16 +85,22 @@ export default function StudentProfileDeepDive() {
       setDocFile(null);
       loadDocuments();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to add document");
+      toast.error(err.response?.data?.detail || "Failed to add document");
     } finally {
       setUploading(false);
     }
   };
 
-  const handleDeleteDocument = async (docId: string) => {
-    if (!confirm("Remove this document?")) return;
-    await api.delete(`/students/${id}/documents/${docId}`);
-    setDocuments((d) => d.filter((x) => x.id !== docId));
+  const handleDeleteDocument = (docId: string) => {
+    askConfirm({
+      title: "Remove this document?",
+      description: "The document will be permanently removed. This cannot be undone.",
+      confirmText: "Remove",
+      onConfirm: async () => {
+        await api.delete(`/students/${id}/documents/${docId}`);
+        setDocuments((d) => d.filter((x) => x.id !== docId));
+      },
+    });
   };
 
   const handleDownloadBonafide = async () => {
@@ -105,7 +114,7 @@ export default function StudentProfileDeepDive() {
       link.click();
       link.parentNode?.removeChild(link);
     } catch (err) {
-      alert("Failed to generate certificate.");
+      toast.error("Failed to generate certificate.");
     }
   };
 
@@ -114,6 +123,7 @@ export default function StudentProfileDeepDive() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-8">
+      {confirmDialog}
       {/* Header Actions */}
       <div className="flex items-center justify-between">
         <button

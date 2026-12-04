@@ -81,10 +81,13 @@ def test_mfa_token_roundtrip_and_purpose():
 # --------------------------------------------------------------------------- #
 # route + auth guards (no DB)
 # --------------------------------------------------------------------------- #
-def test_2fa_routes_registered():
-    paths = {r.path for r in app.routes}
-    for p in ("/setup", "/enable", "/disable", "/verify", "/status"):
-        assert f"{API}/auth/2fa{p}" in paths
+def test_2fa_routes_registered(client):
+    # Proven over HTTP (not app.routes introspection — modern FastAPI keeps
+    # included routers lazy until request time). Control first: unknown paths 404.
+    assert client.get(f"{API}/auth/2fa/no-such-route").status_code == 404
+    assert client.get(f"{API}/auth/2fa/status").status_code != 404
+    for p in ("/setup", "/enable", "/disable", "/verify"):
+        assert client.post(f"{API}/auth/2fa{p}", json={}).status_code != 404
 
 
 def test_2fa_management_endpoints_require_auth(client):
@@ -128,23 +131,36 @@ async def owner_session():
 
 @pytest_asyncio.fixture
 async def test_user(owner_session):
-    """Provision a throwaway role + user; clean up (cascade) afterwards."""
+    """Provision a throwaway tenant (school + role + user); clean up afterwards.
+
+    The user is a proper tenant member: school-less non-admin accounts are
+    rejected at login by design (no RLS scope can be derived for them).
+    """
     from app.core.security import get_password_hash
+    from app.models.school import School
     from app.models.users import Role, User
 
     s = owner_session
-    email = f"2fatest-{uuid.uuid4().hex[:8]}@example.com"
+    slug = f"2fa-{uuid.uuid4().hex[:8]}"
+    email = f"2fatest-{slug}@example.com"
     password = "Sup3rSecret!"
-    role = Role(name="2FA Test Role", permissions={})
+    school = School(name=f"2FA {slug}", subdomain=slug, status="Trial")
+    s.add(school)
+    await s.flush()
+    role = Role(school_id=school.id, name="School Admin", permissions={"all": True})
     s.add(role)
     await s.flush()
     role_id = role.id
     user = User(
-        email=email, hashed_password=get_password_hash(password), role_id=role_id, is_active=True
+        school_id=school.id,
+        email=email,
+        hashed_password=get_password_hash(password),
+        role_id=role_id,
+        is_active=True,
     )
     s.add(user)
     await s.commit()
-    uid = user.id
+    uid, sid = user.id, school.id
 
     yield {"email": email, "password": password, "id": uid}
 
@@ -152,6 +168,7 @@ async def test_user(owner_session):
     await s.execute(text("DELETE FROM audit_logs WHERE actor_email = :e"), {"e": email})
     await s.execute(text("DELETE FROM users WHERE id = :i"), {"i": uid})
     await s.execute(text("DELETE FROM roles WHERE id = :r"), {"r": role_id})
+    await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": sid})
     await s.commit()
 
 
@@ -201,7 +218,7 @@ async def test_2fa_end_to_end(test_user, owner_session, monkeypatch):
                 )
             ).scalar()
             assert raw != secret
-            assert raw.startswith("gAAAAA")  # Fernet token marker
+            assert raw.split("$")[-1].startswith("gAAAAA")  # versioned Fernet token
 
             # 4. Login now returns a 2FA challenge, not tokens.
             r = await _login(ac, email, password)

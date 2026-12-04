@@ -15,6 +15,7 @@ import { bulkGenerateDues, getDues } from "@/lib/api/fees";
 import { getStudents, Student } from "@/lib/api/students";
 import { Calculator, Search, Receipt } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function FeeDuesPage() {
   const pathname = usePathname();
 
@@ -84,11 +85,11 @@ export default function FeeDuesPage() {
         class_id: genForm.class_id,
         due_date: genForm.due_date,
       });
-      alert(res.message);
+      toast.success(res.message);
       setIsGenModalOpen(false);
       loadDues(filterClass, filterStatus);
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to generate dues");
+      toast.error(err.response?.data?.detail || "Failed to generate dues");
     } finally {
       setGenerating(false);
     }

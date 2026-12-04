@@ -1,13 +1,14 @@
 from typing import List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
 from app.core.config import settings
+from app.crud.crud_audit import record_audit
 from app.crud.crud_super_admin import (
     BillingHistory,
     crud_school_platform,
@@ -41,24 +42,19 @@ def require_super_admin(token_data: deps.TokenData = Depends(deps.get_current_us
 async def get_super_admin_db(
     db: AsyncSession = Depends(deps.get_db), _=Depends(require_super_admin)
 ):
-    from sqlalchemy import text
-
-    # Platform Super Admin works across tenants: set the RLS bypass flag the
-    # tenant_isolation policy honors (works whether the app connects as the owner
-    # or the non-owner app role). Stashed on session.info so the after_begin
-    # listener re-applies it to every transaction in this request (the app commits
-    # mid-request); SET LOCAL is transaction-scoped so it can't leak via the pool.
-    db.info["rls_bypass"] = True
-    db.info.pop("rls_tenant", None)
-    await db.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
-    return db
+    # Platform Super Admin works across tenants: set the request-scoped RLS
+    # bypass the tenant_isolation policy honors (works whether the app connects
+    # as the owner or the non-owner app role).
+    return await deps.apply_bypass_context(db)
 
 
 # --- SCHOOL MANAGEMENT ---
 @router.post("/schools", response_model=APIResponse[SchoolResponse])
 async def create_school(
     school_in: SchoolCreate,
+    request: Request,
     db: AsyncSession = Depends(get_super_admin_db),  # Global DB session with RLS off
+    token_data: deps.TokenData = Depends(require_super_admin),
 ):
     school = await crud_school_platform.create(db, obj_in=school_in)
 
@@ -68,7 +64,7 @@ async def create_school(
 
     from sqlalchemy import text
 
-    from app.core.security import get_password_hash
+    from app.core.security import aget_password_hash
 
     role_id = uuid.uuid4()
     await db.execute(
@@ -88,9 +84,22 @@ async def create_school(
             "id": uuid.uuid4(),
             "s_id": school.id,
             "email": admin_email,
-            "pw": get_password_hash(secure_password),
+            "pw": await aget_password_hash(secure_password),
             "r_id": role_id,
         },
+    )
+    # The generated password is returned ONCE in the response below (never
+    # persisted or logged); only the subdomain is audited.
+    await record_audit(
+        db,
+        action="school.created",
+        school_id=school.id,
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary=f"School '{school.subdomain}' provisioned by platform admin",
+        ip_address=request.client.host if request.client else None,
     )
     await db.commit()
 
@@ -129,34 +138,81 @@ async def get_schools(db: AsyncSession = Depends(get_super_admin_db)):
 async def update_school_status(
     id: UUID,
     status: str,  # Active, Suspended, Trial
+    request: Request,
     db: AsyncSession = Depends(get_super_admin_db),
+    token_data: deps.TokenData = Depends(require_super_admin),
 ):
     school = await crud_school_platform.get(db, id=id)
     if not school:
         raise HTTPException(404)
+    old = school.status
     school.status = status
     db.add(school)
+    await record_audit(
+        db,
+        action="school.status_changed",
+        school_id=school.id,
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary=f"School '{school.subdomain}' status {old} -> {status}",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     return APIResponse(success=True, message=f"School status updated to {status}", data=school)
 
 
 @router.put("/schools/{id}", response_model=APIResponse[SchoolResponse])
 async def update_school(
-    id: UUID, school_in: SchoolUpdate, db: AsyncSession = Depends(get_super_admin_db)
+    id: UUID,
+    school_in: SchoolUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_super_admin_db),
+    token_data: deps.TokenData = Depends(require_super_admin),
 ):
     school = await crud_school_platform.get(db, id=id)
     if not school:
         raise HTTPException(404, detail="School not found")
 
     school = await crud_school_platform.update(db, db_obj=school, obj_in=school_in)
+    await record_audit(
+        db,
+        action="school.updated",
+        school_id=school.id,
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary=f"School '{school.subdomain}' updated by platform admin",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
     return APIResponse(success=True, message="School updated successfully", data=school)
 
 
 @router.delete("/schools/{id}", response_model=APIResponse)
-async def delete_school(id: UUID, db: AsyncSession = Depends(get_super_admin_db)):
+async def delete_school(
+    id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_super_admin_db),
+    token_data: deps.TokenData = Depends(require_super_admin),
+):
     school = await crud_school_platform.get(db, id=id)
     if not school:
         raise HTTPException(404, detail="School not found")
+    sub = school.subdomain
+    await record_audit(
+        db,
+        action="school.deleted",
+        school_id=school.id,
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary=f"School '{sub}' deleted by platform admin",
+        ip_address=request.client.host if request.client else None,
+    )
     await crud_school_platform.remove(db, id=id)
     return APIResponse(success=True, message="School deleted successfully")
 
@@ -164,9 +220,24 @@ async def delete_school(id: UUID, db: AsyncSession = Depends(get_super_admin_db)
 # --- SUBSCRIPTION PLANS ---
 @router.post("/plans", response_model=APIResponse[SubscriptionPlanResponse])
 async def create_plan(
-    plan_in: SubscriptionPlanCreate, db: AsyncSession = Depends(get_super_admin_db)
+    plan_in: SubscriptionPlanCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_super_admin_db),
+    token_data: deps.TokenData = Depends(require_super_admin),
 ):
     plan = await crud_subscription_plan.create(db, obj_in=plan_in)
+    await record_audit(
+        db,
+        action="subscription.plan_created",
+        school_id=None,
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="SubscriptionPlan",
+        entity_id=plan.id,
+        summary=f"Subscription plan '{plan.name}' created",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
     return APIResponse(success=True, data=plan)
 
 

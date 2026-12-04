@@ -818,16 +818,30 @@ async def get_my_homework(
 async def submit_homework(
     hw_id: UUID,
     file_url: str = Form(None),
+    file: Optional[UploadFile] = File(None),
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ):
+    """Submit homework with a real file (validated, stored as a PRIVATE
+    Cloudinary asset) or, for link-based work, an explicit file_url. At
+    least one is required."""
+    from app.utils.cloudinary import upload_private, validate_upload
+
     student_res = await db.execute(
         select(Student).filter(Student.user_id == UUID(token_data.user_id))
     )
     student = student_res.scalars().first()
     if not student:
         raise HTTPException(status_code=404, detail="Student profile not found")
+
+    url = (file_url or "").strip() or None
+    if file is not None and file.filename:
+        content = await file.read()
+        validate_upload(file.filename, content)
+        _key, url = upload_private(content, folder=f"school_{school_id}/homework")
+    if not url:
+        raise HTTPException(status_code=400, detail="Attach a file or provide a file URL.")
 
     existing = (
         (
@@ -843,7 +857,7 @@ async def submit_homework(
     )
 
     if existing:
-        existing.file_url = file_url
+        existing.file_url = url
         existing.status = "Submitted"
         existing.submitted_at = datetime.now()
         db.add(existing)
@@ -852,7 +866,7 @@ async def submit_homework(
             school_id=UUID(school_id),
             homework_id=hw_id,
             student_id=student.id,
-            file_url=file_url,
+            file_url=url,
             status="Submitted",
         )
         db.add(new_sub)

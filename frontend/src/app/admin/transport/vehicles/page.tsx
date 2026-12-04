@@ -7,6 +7,7 @@ import { DataTable } from "@/components/ui/DataTable";
 import { getVehicles, createVehicle } from "@/lib/api/transport";
 import { Plus, Bus, Calendar } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function VehiclesPage() {
   const pathname = usePathname();
 
@@ -59,7 +60,7 @@ export default function VehiclesPage() {
       });
       loadData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to add vehicle");
+      toast.error(err.response?.data?.detail || "Failed to add vehicle");
     } finally {
       setSaving(false);
     }

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { CalendarOff, Plus } from "lucide-react";
 import { getLeaveTypes, getMyLeaveApplications, applyLeave } from "@/lib/api/staff";
 
+import toast from "react-hot-toast";
 const fmt = (d?: string) =>
   d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
 
@@ -48,9 +49,9 @@ export default function TeacherLeavesPage() {
   const typeName = (id: string) => types.find((t) => String(t.id) === String(id))?.name || "Leave";
 
   const submit = async () => {
-    if (!typeId || !start || !end) return alert("Pick a type, start and end date.");
-    if (new Date(end) < new Date(start)) return alert("End date can't be before the start date.");
-    if (!reason.trim()) return alert("Please add a reason.");
+    if (!typeId || !start || !end) return toast.error("Pick a type, start and end date.");
+    if (new Date(end) < new Date(start)) return toast.error("End date can't be before the start date.");
+    if (!reason.trim()) return toast.error("Please add a reason.");
     setSaving(true);
     try {
       await applyLeave({ leave_type_id: typeId, start_date: start, end_date: end, reason: reason.trim() });
@@ -61,7 +62,7 @@ export default function TeacherLeavesPage() {
       await load();
     } catch (e) {
       console.error("Failed to apply for leave", e);
-      alert("Couldn't submit your leave. Please try again.");
+      toast.error("Couldn't submit your leave. Please try again.");
     } finally {
       setSaving(false);
     }

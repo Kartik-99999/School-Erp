@@ -35,7 +35,7 @@ def _signup_body(**over):
         "subdomain": "springfield",
         "admin_name": "Jane Doe",
         "admin_email": "jane@springfield.edu",
-        "admin_password": "secret1",
+        "admin_password": "secret12",
     }
     body.update(over)
     return body

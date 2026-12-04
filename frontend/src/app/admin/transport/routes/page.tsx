@@ -13,6 +13,7 @@ import {
 } from "@/lib/api/transport";
 import { Plus, MapPin, Bus, Download } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function RoutesPage() {
   const pathname = usePathname();
 
@@ -57,7 +58,7 @@ export default function RoutesPage() {
       const res = await getRouteStops(route.id);
       setStops(res.data || []);
     } catch (e) {
-      alert("Failed to load stops");
+      toast.error("Failed to load stops");
     }
   };
 
@@ -69,7 +70,7 @@ export default function RoutesPage() {
       setRouteForm({ name: "", starting_point: "", vehicle_id: "" });
       loadBaseData();
     } catch (err) {
-      alert("Failed to create route");
+      toast.error("Failed to create route");
     }
   };
 
@@ -82,7 +83,7 @@ export default function RoutesPage() {
       setStopForm({ stop_name: "", pickup_time: "", drop_time: "", monthly_fee: 0 });
       selectRoute(selectedRoute); // reload stops
     } catch (err) {
-      alert("Failed to add stop");
+      toast.error("Failed to add stop");
     }
   };
 

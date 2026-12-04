@@ -10,6 +10,7 @@ import { Input, Label } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { TableSkeleton } from "@/components/ui/Skeleton";
+import toast from "react-hot-toast";
 import {
   Users,
   GraduationCap,
@@ -47,7 +48,7 @@ export default function AdminStaffPage() {
   };
 
   const submitReset = async () => {
-    if (!resetTarget?.user_id) return alert("No user account found for this staff member.");
+    if (!resetTarget?.user_id) return toast.error("No user account found for this staff member.");
     if (!newPassword) return;
     setResetting(true);
     try {
@@ -55,12 +56,12 @@ export default function AdminStaffPage() {
         user_id: resetTarget.user_id,
         new_password: newPassword,
       });
-      alert(`Password for ${resetTarget.first_name} has been reset.`);
+      toast.success(`Password for ${resetTarget.first_name} has been reset.`);
       setResetTarget(null);
       setNewPassword("");
     } catch (err) {
       console.error(err);
-      alert("Failed to reset password.");
+      toast.error("Failed to reset password.");
     } finally {
       setResetting(false);
     }
@@ -77,11 +78,11 @@ export default function AdminStaffPage() {
         headers: { "Content-Type": "multipart/form-data" },
       });
       const data = res.data.data;
-      alert(`Import complete! Added ${data.success_count}. Failed: ${data.failed_count}`);
+      toast.error(`Import complete! Added ${data.success_count}. Failed: ${data.failed_count}`);
       fetchStaff();
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.detail || "Failed to upload CSV");
+      toast.error(err.response?.data?.detail || "Failed to upload CSV");
     } finally {
       setUploading(false);
       e.target.value = "";

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { Calendar, Send } from "lucide-react";
 import { getMyLeaves, applyLeave } from "@/lib/api/studentPortal";
 
+import toast from "react-hot-toast";
 const fmt = (d?: string | null) =>
   d
     ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
@@ -45,10 +46,10 @@ export default function StudentLeaveApplicationPage() {
       await applyLeave(form);
       setForm({ leave_type: "Sick", from_date: "", to_date: "", reason: "" });
       await load();
-      alert("Leave application submitted.");
+      toast.success("Leave application submitted.");
     } catch (err: any) {
       console.error(err);
-      alert(err?.response?.data?.detail || "Failed to submit leave application.");
+      toast.error(err?.response?.data?.detail || "Failed to submit leave application.");
     } finally {
       setSubmitting(false);
     }

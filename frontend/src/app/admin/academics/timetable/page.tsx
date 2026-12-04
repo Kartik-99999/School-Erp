@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useConfirm } from "@/components/ui/useConfirm";
 import {
   getClasses,
   getSectionsForClass,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/api/academics";
 import { Download, Plus, Clock, Sparkles, Trash2, Upload } from "lucide-react";
 
+import toast from "react-hot-toast";
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export default function TimetablePage() {
@@ -40,6 +42,7 @@ export default function TimetablePage() {
 
   // Selection State
   const [selectedClass, setSelectedClass] = useState("");
+  const [confirmDialog, askConfirm] = useConfirm();
   const [selectedSection, setSelectedSection] = useState("");
 
   // Timetable State
@@ -95,7 +98,7 @@ export default function TimetablePage() {
       const res = await getTimetable(selectedClass, selectedSection);
       setTimetable(res.data || []);
     } catch (e) {
-      alert("Failed to load timetable");
+      toast.error("Failed to load timetable");
     } finally {
       setLoading(false);
     }
@@ -103,8 +106,15 @@ export default function TimetablePage() {
 
   const handleAIGenerate = async () => {
     if (!selectedClass || !selectedSection || !activeYearId) return;
-    if (!confirm("This will overwrite the current timetable for this class. Continue?")) return;
+    askConfirm({
+      title: "Generate AI timetable?",
+      description: "This will overwrite the current timetable for this class.",
+      confirmText: "Generate",
+      onConfirm: () => void runAIGenerate(),
+    });
+  };
 
+  const runAIGenerate = async () => {
     setGeneratingAI(true);
     try {
       await generateAITimetable({
@@ -112,10 +122,10 @@ export default function TimetablePage() {
         section_id: selectedSection,
         academic_year_id: activeYearId,
       });
-      alert("AI Timetable generated successfully!");
+      toast.success("AI Timetable generated successfully!");
       loadTimetable();
     } catch (err: any) {
-      alert(
+      toast.error(
         err.response?.data?.detail ||
           "Failed to generate AI timetable. Ensure you have subjects and teachers."
       );
@@ -135,7 +145,7 @@ export default function TimetablePage() {
     setImporting(true);
     try {
       const res = await bulkImportTimetable(formData);
-      alert(
+      toast.error(
         `Import complete! Successfully imported ${res.data.success_count} slots. Errors: ${res.data.failed_count}`
       );
       if (res.data.failed_count > 0) {
@@ -145,7 +155,7 @@ export default function TimetablePage() {
         loadTimetable();
       }
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to import timetable");
+      toast.error(err.response?.data?.detail || "Failed to import timetable");
     } finally {
       setImporting(false);
       e.target.value = "";
@@ -161,7 +171,7 @@ export default function TimetablePage() {
       const perRes = await getPeriods();
       setPeriods(perRes.data.sort((a: any, b: any) => a.start_time.localeCompare(b.start_time)));
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to create period");
+      toast.error(err.response?.data?.detail || "Failed to create period");
     }
   };
 
@@ -180,18 +190,24 @@ export default function TimetablePage() {
       setIsSlotModalOpen(false);
       loadTimetable();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to assign slot. Check for conflicts.");
+      toast.error(err.response?.data?.detail || "Failed to assign slot. Check for conflicts.");
     }
   };
 
-  const handleDeleteSlot = async (slotId: string) => {
-    if (!confirm("Remove this slot?")) return;
-    try {
-      await deleteTimetableSlot(slotId);
-      loadTimetable();
-    } catch (err) {
-      alert("Failed to delete slot");
-    }
+  const handleDeleteSlot = (slotId: string) => {
+    askConfirm({
+      title: "Remove this slot?",
+      description: "The timetable slot will be removed. This cannot be undone.",
+      confirmText: "Remove",
+      onConfirm: async () => {
+        try {
+          await deleteTimetableSlot(slotId);
+          loadTimetable();
+        } catch (err) {
+          toast.error("Failed to delete slot");
+        }
+      },
+    });
   };
 
   const getSlotDetails = (day: string, periodId: string) => {
@@ -208,6 +224,7 @@ export default function TimetablePage() {
 
   return (
     <div className="pb-12">
+      {confirmDialog}
       <div className="flex gap-4 border-b mb-6 pb-2">
         <Link
           href="/admin/academics/timetable"

@@ -5,6 +5,7 @@ import { GraduationCap, FileText } from "lucide-react";
 import { useSession } from "next-auth/react";
 import ReportCardModal from "@/components/exams/ReportCardModal";
 
+import toast from "react-hot-toast";
 export default function ExamsPage() {
   const { data: session } = useSession();
   const [exams, setExams] = useState<any[]>([]);
@@ -54,7 +55,7 @@ export default function ExamsPage() {
       setCard(res.data.data);
     } catch (err) {
       console.error("Failed to load report card", err);
-      alert("Report card isn't available yet. Results may not be published.");
+      toast.error("Report card isn't available yet. Results may not be published.");
     } finally {
       setCardLoading(false);
     }

@@ -19,6 +19,7 @@ import {
 } from "@/lib/api/setup";
 import { DollarSign, Plus, Save, Tag } from "lucide-react";
 
+import toast from "react-hot-toast";
 const FREQS = ["Monthly", "Quarterly", "Yearly", "One-Time"];
 
 export default function FeesSetupPage() {
@@ -98,7 +99,7 @@ export default function FeesSetupPage() {
       setHeadForm({ name: "", description: "" });
       loadBase();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to add fee head");
+      toast.error(err.response?.data?.detail || "Failed to add fee head");
     } finally {
       setSavingHead(false);
     }
@@ -107,12 +108,12 @@ export default function FeesSetupPage() {
   const handleSaveStructure = async () => {
     if (!selectedClass) return;
     if (!activeYearId)
-      return alert("No active academic year set. Configure one under Academic Years first.");
+      return toast.error("No active academic year set. Configure one under Academic Years first.");
     setSaving(true);
     try {
       const toSave = heads.filter((h) => rows[h.id] && Number(rows[h.id].amount) > 0);
       if (toSave.length === 0) {
-        alert("Enter at least one amount.");
+        toast.error("Enter at least one amount.");
         setSaving(false);
         return;
       }
@@ -128,11 +129,11 @@ export default function FeesSetupPage() {
         )
       );
       const total = toSave.reduce((s, h) => s + Number(rows[h.id].amount), 0);
-      alert(
+      toast.success(
         `Saved fee structure for this grade (${toSave.length} heads, ₹${total.toLocaleString("en-IN")}).`
       );
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to save fee structure");
+      toast.error(err.response?.data?.detail || "Failed to save fee structure");
     } finally {
       setSaving(false);
     }

@@ -4,6 +4,7 @@ import { BookOpen, Plus } from "lucide-react";
 import api from "@/lib/axios";
 import { useSession } from "next-auth/react";
 
+import toast from "react-hot-toast";
 interface ClassOpt {
   class_id: string;
   section_id: string;
@@ -102,7 +103,7 @@ export default function TeacherHomeworkPage() {
 
   const submit = async () => {
     const [classId, sectionId] = sel.split("|");
-    if (!subjectId || !title || !dueDate) return alert("Pick a subject, title and due date.");
+    if (!subjectId || !title || !dueDate) return toast.error("Pick a subject, title and due date.");
     setSaving(true);
     try {
       await api.post("/academics/homework", {
@@ -124,7 +125,7 @@ export default function TeacherHomeworkPage() {
       setHomework(hwRes.data?.data || []);
     } catch (e) {
       console.error("Failed to assign homework", e);
-      alert("Couldn't assign homework. Please try again.");
+      toast.error("Couldn't assign homework. Please try again.");
     } finally {
       setSaving(false);
     }

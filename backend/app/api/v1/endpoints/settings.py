@@ -1,17 +1,23 @@
-import os
 from typing import Annotated, Any, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, BeforeValidator, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
+from app.core.limiter import limiter
+from app.crud.crud_audit import record_audit
 from app.models.school import School
 from app.schemas.base import APIResponse
 from app.schemas.super_admin import SchoolResponse, SchoolSettingsUpdate
-from app.utils.cloudinary import upload_file
+from app.utils.cloudinary import (
+    ALLOWED_IMAGE_EXTENSIONS,
+    MAX_IMAGE_BYTES,
+    upload_file,
+    validate_upload,
+)
 from app.utils.validators import clean_bank_account, clean_external_url, clean_ifsc
 
 router = APIRouter()
@@ -38,8 +44,10 @@ async def get_my_school_settings(
 )
 async def update_my_school_settings(
     school_in: SchoolSettingsUpdate,
+    request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     """Update the current school's editable settings."""
     school_res = await db.execute(select(School).filter(School.id == UUID(school_id)))
@@ -53,14 +61,25 @@ async def update_my_school_settings(
         setattr(school, field, value)
 
     db.add(school)
+    await record_audit(
+        db,
+        action="school.settings_updated",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary=f"School settings updated ({', '.join(sorted(update_data)) or 'no fields'})",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     await db.refresh(school)
 
     return APIResponse(success=True, data=school, message="Settings updated successfully")
 
 
-LOGO_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
-LOGO_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
+LOGO_EXTS = ALLOWED_IMAGE_EXTENSIONS
+LOGO_MAX_BYTES = MAX_IMAGE_BYTES
 
 
 @router.post(
@@ -68,26 +87,22 @@ LOGO_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
     response_model=APIResponse[SchoolResponse],
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
+@limiter.limit("20/minute")
 async def upload_school_logo(
+    request: Request,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     """Upload/replace the school's logo. Stored on Cloudinary; the secure URL is saved to
-    ``logo_url`` and shown on the school's login screen and portal."""
+    ``logo_url`` and shown on the school's login screen and portal. Logos stay
+    PUBLIC (the login page shows them unauthenticated) and render in ``<img>``
+    tags, where SVG cannot execute scripts."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided.")
-    ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in LOGO_EXTS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported image type '{ext}'. Use PNG, JPG, WEBP, GIF or SVG.",
-        )
     content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    if len(content) > LOGO_MAX_BYTES:
-        raise HTTPException(status_code=400, detail="Image too large (max 5 MB).")
+    validate_upload(file.filename, content, allowed_exts=LOGO_EXTS, max_bytes=LOGO_MAX_BYTES)
 
     school = (
         (await db.execute(select(School).filter(School.id == UUID(school_id)))).scalars().first()
@@ -97,6 +112,17 @@ async def upload_school_logo(
 
     school.logo_url = upload_file(content, folder=f"school_erp/{school_id}/branding")
     db.add(school)
+    await record_audit(
+        db,
+        action="school.logo_updated",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary="School logo updated",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     await db.refresh(school)
     return APIResponse(success=True, data=school, message="Logo updated.")
@@ -154,8 +180,10 @@ async def get_payment_gateway(
 )
 async def update_payment_gateway(
     payload: PaymentGatewayUpdate,
+    request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     """Set the school's own Razorpay credentials. ``key_secret`` / ``webhook_secret`` are
     write-only (only overwritten when a non-empty value is sent) and stored encrypted at rest."""
@@ -175,6 +203,28 @@ async def update_payment_gateway(
         school.razorpay_enabled = payload.enabled
 
     db.add(school)
+    # Never log secret VALUES — only which credentials changed.
+    changed = [
+        n
+        for n, v in (
+            ("key_id", payload.key_id),
+            ("key_secret", payload.key_secret),
+            ("webhook_secret", payload.webhook_secret),
+        )
+        if v
+    ]
+    await record_audit(
+        db,
+        action="school.gateway_updated",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary=f"Razorpay gateway updated ({', '.join(changed) or 'flags only'}; "
+        f"enabled={bool(payload.enabled)})",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     await db.refresh(school)
     return APIResponse(
@@ -239,8 +289,10 @@ async def get_fee_options(
 )
 async def update_fee_options(
     payload: FeeOptionsUpdate,
+    request: Request,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     """Configure the external payment URL + bank-transfer details and their enable flags.
     A bad IFSC / account number / URL is rejected with 422 (see app/utils/validators.py)."""
@@ -249,9 +301,22 @@ async def update_fee_options(
     )
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    sent = payload.model_dump(exclude_unset=True)
+    for field, value in sent.items():
         setattr(school, field, value)
     db.add(school)
+    # Log field NAMES only — never bank account numbers / URLs.
+    await record_audit(
+        db,
+        action="school.fee_options_updated",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="School",
+        entity_id=school.id,
+        summary=f"Fee collection options updated ({', '.join(sorted(sent)) or 'no fields'})",
+        ip_address=request.client.host if request.client else None,
+    )
     await db.commit()
     await db.refresh(school)
     return APIResponse(

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { CalendarPlus, CalendarClock, Clock, CalendarDays, PlusCircle, CheckCircle2, Inbox } from "lucide-react";
 import { getMyAppointments, createSlot, Appointment } from "@/lib/api/appointments";
 
+import toast from "react-hot-toast";
 const fmt = (iso?: string) => {
   if (!iso) return "";
   try {
@@ -43,8 +44,8 @@ export default function TeacherAppointmentsPage() {
   }, []);
 
   const publish = async () => {
-    if (!start || !end) return alert("Pick a start and end time.");
-    if (new Date(end) <= new Date(start)) return alert("End time must be after the start time.");
+    if (!start || !end) return toast.error("Pick a start and end time.");
+    if (new Date(end) <= new Date(start)) return toast.error("End time must be after the start time.");
     setSaving(true);
     try {
       // datetime-local is local time; send UTC ISO (the slot column is tz-aware).
@@ -54,7 +55,7 @@ export default function TeacherAppointmentsPage() {
       await load();
     } catch (e) {
       console.error("Failed to publish slot", e);
-      alert("Couldn't publish the slot. Please try again.");
+      toast.error("Couldn't publish the slot. Please try again.");
     } finally {
       setSaving(false);
     }

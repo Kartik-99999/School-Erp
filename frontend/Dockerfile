@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1
 # Frontend (Next.js 14 App Router) — multi-stage standalone build.
-# node:20-alpine is multi-arch, so this builds natively on ARM64 (Oracle Cloud A1/Ampere).
-# Cross-build from x86: docker buildx build --platform linux/arm64 ...
+# node:24-alpine is multi-arch (ARM64/x86) and matches CI + local dev (Node 24).
 # Build context = frontend/.  Build:
 #   docker build -f frontend/Dockerfile \
 #     --build-arg NEXT_PUBLIC_API_URL=https://api.erpcore.tech/api/v1 \
@@ -9,13 +8,13 @@
 #     -t <registry>/erp-frontend:<tag> frontend
 
 # ---- deps: install node_modules from the lockfile ----
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
 # ---- builder: produce .next/standalone ----
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -29,14 +28,13 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 # ---- runner: minimal runtime from the standalone output ----
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 # NextAuth in production sets the cookie domain to .erpcore.tech and marks it __Secure-/secure
 # (it keys off NODE_ENV=production), so subdomains share the session. Keep NODE_ENV=production.
 RUN addgroup -g 1001 -S nodejs && adduser -u 1001 -S nextjs -G nodejs
-COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 USER nextjs

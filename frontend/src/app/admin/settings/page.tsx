@@ -11,6 +11,7 @@ import PaymentGatewaySettings from "@/components/settings/PaymentGatewaySettings
 import FeePaymentOptionsSettings from "@/components/settings/FeePaymentOptionsSettings";
 import { getMySchool, updateMySchool, uploadSchoolLogo } from "@/lib/api/settings";
 
+import toast from "react-hot-toast";
 export default function AdminSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -40,7 +41,7 @@ export default function AdminSettingsPage() {
       const updated = await uploadSchoolLogo(file);
       setSchool((p: any) => ({ ...p, logo_url: updated.logo_url }));
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to upload logo.");
+      toast.error(err.response?.data?.detail || "Failed to upload logo.");
     } finally {
       setUploadingLogo(false);
       e.target.value = "";
@@ -59,10 +60,10 @@ export default function AdminSettingsPage() {
         grading_system: school.grading_system,
         whatsapp_enabled: school.whatsapp_enabled,
       });
-      alert("Settings saved.");
+      toast.success("Settings saved.");
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.detail || "Failed to save settings.");
+      toast.error(err.response?.data?.detail || "Failed to save settings.");
     } finally {
       setSaving(false);
     }

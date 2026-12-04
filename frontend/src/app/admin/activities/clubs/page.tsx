@@ -7,10 +7,12 @@ import { Input, Label, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Sparkles, Plus, Users, Trash2, CalendarDays } from "lucide-react";
 
+import toast from "react-hot-toast";
 interface Club {
   id: string;
   name: string;
@@ -32,6 +34,7 @@ export default function ClubsPage() {
   const [membersFor, setMembersFor] = useState<Club | null>(null);
   const [members, setMembers] = useState<any[]>([]);
   const [role, setRole] = useState("Member");
+  const [confirmDialog, askConfirm] = useConfirm();
 
   const load = async () => {
     setLoading(true);
@@ -73,14 +76,20 @@ export default function ClubsPage() {
       setShowForm(false);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Failed to save club");
+      toast.error(e.response?.data?.detail || "Failed to save club");
     }
   };
 
-  const remove = async (c: Club) => {
-    if (!confirm(`Delete ${c.name}?`)) return;
-    await api.delete(`/activities/clubs/${c.id}`);
-    load();
+  const remove = (c: Club) => {
+    askConfirm({
+      title: `Delete ${c.name}?`,
+      description: "This removes the club and its memberships. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        await api.delete(`/activities/clubs/${c.id}`);
+        load();
+      },
+    });
   };
 
   const openMembers = async (c: Club) => {
@@ -96,7 +105,7 @@ export default function ClubsPage() {
       setMembers(res.data?.data || []);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Could not add student");
+      toast.error(e.response?.data?.detail || "Could not add student");
     }
   };
   const removeMember = async (membershipId: string) => {
@@ -112,12 +121,12 @@ export default function ClubsPage() {
       const form = new FormData();
       form.append("file", file);
       const res = await api.post(`/activities/clubs/${membersFor.id}/members/bulk`, form);
-      alert(res.data?.message || "Imported");
+      toast.success(res.data?.message || "Imported");
       const r = await api.get(`/activities/clubs/${membersFor.id}/members`);
       setMembers(r.data?.data || []);
       load();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Import failed");
+      toast.error(err.response?.data?.detail || "Import failed");
     } finally {
       e.target.value = "";
     }
@@ -125,6 +134,7 @@ export default function ClubsPage() {
 
   return (
     <div>
+      {confirmDialog}
       <PageHeader
         title="Clubs & Societies"
         description="Extracurricular clubs — from Robotics to Debate — and their members."

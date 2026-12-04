@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, String
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
@@ -31,3 +31,7 @@ class User(Base):
         onupdate=func.current_timestamp(),
     )
     is_deleted = Column(Boolean, default=False)
+    # Session generation, minted into JWTs as `tv`. Bumped on password
+    # change/reset, role change, and deactivation so outstanding access tokens
+    # die immediately instead of lingering until expiry.
+    token_version = Column(Integer, nullable=False, server_default="0", default=0)

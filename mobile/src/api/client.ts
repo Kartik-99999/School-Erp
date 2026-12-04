@@ -1,5 +1,6 @@
 import axios from "axios";
 import { API_URL, SCHOOL_CODE } from "../config";
+import { isNetworkError, requestErrorMessage } from "../lib/errors";
 import { deleteItem, getItem, setItem } from "../lib/storage";
 
 export const SESSION_KEY = "erpcore.session";
@@ -55,6 +56,10 @@ api.interceptors.response.use(
     const cfg = error.config || {};
     const status = error.response?.status;
     const url: string = cfg.url || "";
+    if (isNetworkError(error)) {
+      // Annotate once so every screen's catch shows the same offline copy.
+      error.userMessage = requestErrorMessage(error, "Request failed.");
+    }
     if (status === 401 && !cfg._retry && !url.includes("/auth/")) {
       cfg._retry = true;
       const token = await refreshAccessToken();

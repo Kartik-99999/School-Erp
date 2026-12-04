@@ -1,4 +1,4 @@
-# Production stack for Oracle Cloud Always Free (ARM A1). Only `caddy` publishes 80/443;
+# Production stack (AWS EC2, ap-south-1). Only `caddy` publishes 80/443;
 # every other service talks over the internal Docker network by name. Secrets/config come from
 # the gitignored deploy/.env (copy from .env.example). Bring up from deploy/:  docker compose up -d
 name: school-erp
@@ -77,6 +77,31 @@ services:
       pgbouncer:
         condition: service_started
       redis:
+        condition: service_healthy
+
+  # Background worker (G11): drains the Postgres-backed job queue
+  # (background_jobs). Same image/env as backend; talks to PgBouncer like
+  # the API (the worker disables asyncpg's statement cache under txn
+  # pooling). No ports: polled work only, one replica is enough at this
+  # workload — add replicas if /jobs/stats shows a growing backlog.
+  worker:
+    image: school-erp-backend:latest
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_SERVER: pgbouncer
+      POSTGRES_PORT: "6432"
+      DB_PGBOUNCER: "true"
+      DB_SSL_REQUIRE: "false" # internal Docker network; TLS is terminated at Caddy
+      REDIS_URL: redis://redis:6379/0
+    command: ["python", "-m", "app.worker.worker"]
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      postgres:
         condition: service_healthy
 
   # One-shot DB bring-up / migrations. NOT part of `up` (profile-gated). Run explicitly:

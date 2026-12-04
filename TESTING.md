@@ -4,10 +4,20 @@ Every change to behaviour should ship with a test that would fail if that behavi
 
 ## Backend (FastAPI)
 
-- Framework: pytest
+- Framework: pytest (254 tests; see `backend/tests/`). Most tests are DB-backed
+  integration tests and skip cleanly when Postgres is unreachable; CI always
+  runs them against a real `postgres:15` service.
 - Run: `cd backend && PYTHONPATH=. ./venv/bin/python -m pytest`
-- Tests live in `backend/tests/` (`test_*.py`). They run without a database by default; CI runs the
-  DB-backed ones (row-level security, payments) against a real Postgres.
+- Coverage (greenlet-aware config in `pyproject.toml`, required because the
+  async engine hops greenlets): append `--cov=app --cov-report=term-missing`.
+  All 9 critical auth/payment modules hold ≥85%, as does the worker queue
+  (`app/worker`, 99% — see `tests/test_background_jobs.py`).
+- Background worker: run `cd backend && PYTHONPATH=. ./venv/bin/python
+  -m app.worker.worker --once` to smoke-test job processing against the
+  local DB (exits after one job, or immediately when idle).
+- Conventions: one fixture per file builds its own school + users and deletes
+  them in teardown; Razorpay is fully mocked (no production payments possible);
+  never print secrets or real PII in tests.
 
 ## Frontend (Next.js)
 
@@ -23,8 +33,14 @@ Every change to behaviour should ship with a test that would fail if that behavi
 - **Unit**: pure functions such as `getTenantSubdomain` in `src/lib/config.ts`.
 - **Component**: render a component with Testing Library and assert on what a user sees
   (roles, labels, text). Mock the network boundary (`next-auth/react`, `fetch`), not the component.
-- **End-to-end**: not set up yet. Full flows (tenant sign-in, 2FA, landing page rendering) would
-  need Playwright against a running app.
+- **End-to-end**: Playwright (`frontend/e2e/`, config in
+  `frontend/playwright.config.ts`). Needs the backend running locally
+  (`cd backend && PYTHONPATH=. ./venv/bin/python -m uvicorn app.main:app --port 8000`
+  with a local `backend/.env`); the Next dev server starts automatically.
+  Run: `cd frontend && npx playwright test`. Specs use unique `e2e-*`
+  subdomains so runs never collide; delete those tenants after debugging
+  runs. Note: signup is rate-limited (5/hour/IP), so repeated full runs
+  need a backend restart.
 
 ### Conventions
 
