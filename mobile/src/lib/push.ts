@@ -56,9 +56,8 @@ export async function registerForPush(): Promise<void> {
   }
 }
 
-// TODO(deep-link): wire a navigation ref so tapping a notification opens the right screen
-// (e.g. a specific notice). For now the listener is registered so taps are handled
-// gracefully without crashing.
+// Taps are routed to lib/linking.handleNotificationTap by the root navigator,
+// which navigates to the payload target (see lib/deeplink.ts for the contract).
 export function addNotificationTapListener(onTap: (data: any) => void) {
   const sub = Notifications.addNotificationResponseReceivedListener((resp) => {
     onTap(resp.notification.request.content.data);

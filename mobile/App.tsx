@@ -10,6 +10,7 @@ import { Loader } from "./src/ui";
 import { validateLiveConfig } from "./src/config";
 import { ConnectivityProvider } from "./src/lib/connectivity";
 import { OfflineBanner } from "./src/components/OfflineBanner";
+import { linking, navigationRef } from "./src/lib/linking";
 
 function Gate() {
   const { restoring } = useAuth();
@@ -49,7 +50,7 @@ export default function App() {
         <OfflineBanner />
         <AuthProvider>
           <ChildProvider>
-            <NavigationContainer>
+            <NavigationContainer linking={linking} ref={navigationRef}>
               <Gate />
             </NavigationContainer>
           </ChildProvider>
