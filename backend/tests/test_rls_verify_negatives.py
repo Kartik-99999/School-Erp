@@ -17,6 +17,7 @@ import subprocess
 import sys
 import uuid
 from contextlib import asynccontextmanager
+from urllib.parse import quote_plus
 
 import pytest
 from sqlalchemy import text
@@ -32,12 +33,14 @@ DB = "rlsneg_verify"
 APP_ROLE = settings.APP_DB_USER or "educore_app"
 APP_PW = settings.APP_DB_PASSWORD or "educore_app"
 
+_OWNER_PW = quote_plus(settings.POSTGRES_PASSWORD or "")
 OWNER_URI = (
-    f"postgresql+asyncpg://{settings.POSTGRES_USER or 'postgres'}@"
+    f"postgresql+asyncpg://{settings.POSTGRES_USER or 'postgres'}"
+    f"{':' + _OWNER_PW if _OWNER_PW else ''}@"
     f"{settings.POSTGRES_SERVER or 'localhost'}:{settings.POSTGRES_PORT or 5432}/{DB}"
 )
 APP_URI = (
-    f"postgresql+asyncpg://{APP_ROLE}:{APP_PW}@"
+    f"postgresql+asyncpg://{APP_ROLE}:{quote_plus(APP_PW)}@"
     f"{settings.POSTGRES_SERVER or 'localhost'}:{settings.POSTGRES_PORT or 5432}/{DB}"
 )
 

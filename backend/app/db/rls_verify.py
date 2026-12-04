@@ -43,8 +43,10 @@ _CTX = "(NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::u
 _BYPASS_ONLY = "(current_setting('app.bypass_rls'::text, true) = 'on'::text)"
 _STRICT_QUAL = f"((school_id = {_CTX}) OR {_BYPASS_ONLY})"
 _SCHOOL_QUAL = f"((id = {_CTX}) OR {_BYPASS_ONLY})"
+# Expected-predicate template: compared as DATA against pg_policies output,
+# never executed. The {table} slot is filled only from _TOKEN_TABLES.
 _TOKEN_QUAL_TEMPLATE = (
-    f"({_BYPASS_ONLY} OR (EXISTS ( SELECT 1 FROM users u "
+    f"({_BYPASS_ONLY} OR (EXISTS ( SELECT 1 FROM users u "  # nosec B608
     f"WHERE ((u.id = {{table}}.user_id) AND (u.school_id = {_CTX})))))"
 )
 _TOKEN_TABLES = (
@@ -304,8 +306,11 @@ async def verify_rls_enforced(engine) -> None:
                 {"t": bogus},
             )
             try:
+                # t comes from the fixed literal tuple below, never from
+                # input; identifiers cannot be bind parameters. (B608.)
                 for t in ("schools", "students", "refresh_tokens"):
-                    n = (await probe.execute(text(f'SELECT count(*) FROM public."{t}"'))).scalar()
+                    stmt = text(f'SELECT count(*) FROM public."{t}"')  # nosec B608
+                    n = (await probe.execute(stmt)).scalar()
                     if n:
                         raise RuntimeError(
                             f"RLS check FAILED: {n} row(s) of {t} visible "
