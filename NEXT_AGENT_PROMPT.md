@@ -8,26 +8,27 @@ completed research or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `61a1eaa`, all pushed (CI GREEN on G10-era PR
-run; running on G19 batch at handoff — confirm: `gh run list --branch
-mission/phase3-backend`), suite 238/238 + frontend 17/17 vitest + tsc +
-build + 3/3 landing e2e + mobile 17/17 vitest green, PRs #4–#8 open
-awaiting OWNER review (you cannot self-approve; never force-push). Goals
-done: Phase 0, G01–G10, G12, G14–G22 except G11/G13-rest (G13 partial
-incl. offline batch + deep links).
+`mission/phase3-backend` @ `12a1dba`, all pushed (CI running on G11 at
+handoff — confirm: `gh run list --branch mission/phase3-backend`), suite
+254/254 + frontend 17/17 vitest + tsc + build + 3/3 landing e2e + mobile
+17/17 vitest green, PRs #4–#8 open awaiting OWNER review (you cannot
+self-approve; never force-push). Goals done: Phase 0, G01–G12, G14–G22
+except G13-rest (G13 partial incl. offline batch + deep links; device
+builds need EAS/device).
 
 ## Your task
 
 Pick the next goal in this order and execute it fully (inspect → implement →
 test → verify → commit → push → update tracker):
 
-1. **G11** (recommended, needs a fresh session): PG-backed background
-   queue (no Redis infra in repo — see handoff recon) for broadcast
-   fan-out, CSV import, register/report PDFs; bounded retries,
-   idempotency, monitoring, worker verification. First candidates from
-   G19: register-PDF ~1.9s, CSV x20 ~7.4s.
-2. **G13-rest**: device build validation only — needs a session with
-   EAS/device access; do not claim store readiness without real checks.
+1. Confirm CI green on `12a1dba`, then write the final delivery
+   report (mission §17): per-goal classifications, test counts (254
+   backend + 17 frontend + 17 mobile + 3 landing e2e), CI results,
+   commits/PRs, rating, blockers. Only G13 device builds (needs
+   EAS/device) and owner PR reviews remain.
+2. Optional follow-ups (do NOT start unasked): more queue consumers
+   in `app/worker/jobs.py` (CSV import, register/report PDFs),
+   G13 device validation with EAS access.
 3. **G10-continued** (alternative): extract the next service module
    (admissions or exams) following the proven pattern in
    `app/services/payments.py` + `app/services/students.py`; keep all 237

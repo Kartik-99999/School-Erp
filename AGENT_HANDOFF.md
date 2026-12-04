@@ -1,9 +1,8 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
 Checkpoint written 2026-12-04, updated same day. All work below is committed
-and pushed through `61a1eaa`; CI was GREEN on the G10-era PR run
-and running on the G19 batch at handoff — confirm green before
-merging anything.
+and pushed through `12a1dba`; CI running on the G11 batch at handoff —
+confirm green before merging anything.
 
 ## 1. Original mission
 
@@ -16,9 +15,10 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `61a1eaa`
-  (G19 COMPLETE `8453b04`: extended probes + batched register +
-  register-PDF test; 238/238 green. Prior: G10 8/8 complete)
+- Current branch: `mission/phase3-backend`, HEAD `12a1dba`
+  (G11 COMPLETE `6316a33`: PG queue + worker + broadcast migration +
+  /jobs monitoring; 254/254 green, 99% worker coverage, live-verified.
+  Local DB at Alembic head 0004)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -60,14 +60,11 @@ connectivity/errors/banner, deep links + push-tap nav + typed param lists).
 ## 4. Partially completed / remaining goals
 
 - G13-rest: device build validation only (needs device/EAS session).
-- NOT STARTED: G11 background queue (large standalone workstream).
-- G11 recon (done): NO Redis infra in repo (no compose; `redis` pip dep
-  serves only slowapi's optional REDIS_URL). Only BackgroundTasks use is
-  the broadcast fan-out. PG-backed queue (SKIP LOCKED) fits existing
-  infra; G19 flagged register-PDF (~1.9s) + CSV import (~7.4s/20 rows)
-  as first backgrounding candidates.
-- Recommended next: **G11** (needs fresh session + worker verification).
-  G13 device builds need EAS/device.
+- ALL other goals complete. Remaining: owner review/merge of PRs #4–#8,
+  G13 device-build validation (EAS/device), production deploy (no VM
+  access). Future queue consumers (CSV import, register/report PDFs,
+  reconcile) can register handlers in `app/worker/jobs.py`.
+- Recommended next: confirm CI green, then final delivery report.
 
 ## 5. Key files changed (this checkpoint's work on top of prior phases)
 
