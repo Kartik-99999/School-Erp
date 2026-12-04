@@ -12,6 +12,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { Users, Search, KeyRound, Upload, Plus, ArrowUpDown } from "lucide-react";
 
+import toast from "react-hot-toast";
 const PAGE_SIZE = 25;
 
 export default function AdminStudentsPage() {
@@ -74,7 +75,7 @@ export default function AdminStudentsPage() {
   };
 
   const submitReset = async () => {
-    if (!resetTarget?.user_id) return alert("No user account found for this student.");
+    if (!resetTarget?.user_id) return toast.error("No user account found for this student.");
     if (!newPassword) return;
     setResetting(true);
     try {
@@ -82,12 +83,12 @@ export default function AdminStudentsPage() {
         user_id: resetTarget.user_id,
         new_password: newPassword,
       });
-      alert(`Password for ${resetTarget.first_name} has been reset.`);
+      toast.success(`Password for ${resetTarget.first_name} has been reset.`);
       setResetTarget(null);
       setNewPassword("");
     } catch (err) {
       console.error(err);
-      alert("Failed to reset password.");
+      toast.error("Failed to reset password.");
     } finally {
       setResetting(false);
     }

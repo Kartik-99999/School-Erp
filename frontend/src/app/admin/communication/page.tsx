@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import api from "@/lib/axios";
+import toast from "react-hot-toast";
 import {
   MessageSquare,
   Bell,
@@ -39,13 +40,13 @@ export default function AdminCommunicationPage() {
         target_audience: feedAudience,
         is_pinned: false,
       });
-      alert("Published to School Feed successfully!");
+      toast.success("Published to School Feed successfully!");
       setFeedTitle("");
       setFeedBody("");
       setView("logs");
     } catch (err) {
       console.error(err);
-      alert("Failed to publish to feed.");
+      toast.error("Failed to publish to feed.");
     } finally {
       setPublishing(false);
     }
@@ -57,7 +58,7 @@ export default function AdminCommunicationPage() {
       setLogs(res.data.data);
     } catch (err) {
       console.error(err);
-      alert("Failed to load broadcast logs");
+      toast.error("Failed to load broadcast logs");
     } finally {
       setLoading(false);
     }

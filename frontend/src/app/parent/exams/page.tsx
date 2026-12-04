@@ -5,6 +5,7 @@ import { getReportCards, getReportCard } from "@/lib/api/studentPortal";
 import { useChildren, ChildPicker } from "@/components/parent/ChildPicker";
 import ReportCardModal from "@/components/exams/ReportCardModal";
 
+import toast from "react-hot-toast";
 export default function ParentExamsPage() {
   const { students, childId, setChildId, loading: childrenLoading, error: childrenError } = useChildren();
   const [list, setList] = useState<any[]>([]);
@@ -38,7 +39,7 @@ export default function ParentExamsPage() {
       setCard(res.data);
     } catch (e) {
       console.error("Failed to load report card", e);
-      alert("Report card isn't available yet. Results may not be published.");
+      toast.error("Report card isn't available yet. Results may not be published.");
     } finally {
       setCardLoading(false);
     }

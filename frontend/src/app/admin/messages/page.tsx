@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { getThreads, getThread, replyToThread } from "@/lib/api/messaging";
 import { MessageSquare, Send } from "lucide-react";
 
+import toast from "react-hot-toast";
 const fmt = (d?: string) =>
   d
     ? new Date(d).toLocaleString("en-IN", {
@@ -68,7 +69,7 @@ export default function AdminMessagesPage() {
       setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
       loadThreads();
     } catch (err: any) {
-      alert(err?.response?.data?.detail || "Failed to send reply.");
+      toast.error(err?.response?.data?.detail || "Failed to send reply.");
     } finally {
       setSending(false);
     }

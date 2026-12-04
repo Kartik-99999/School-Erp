@@ -29,8 +29,14 @@ Every change to behaviour should ship with a test that would fail if that behavi
 - **Unit**: pure functions such as `getTenantSubdomain` in `src/lib/config.ts`.
 - **Component**: render a component with Testing Library and assert on what a user sees
   (roles, labels, text). Mock the network boundary (`next-auth/react`, `fetch`), not the component.
-- **End-to-end**: not set up yet. Full flows (tenant sign-in, 2FA, landing page rendering) would
-  need Playwright against a running app.
+- **End-to-end**: Playwright (`frontend/e2e/`, config in
+  `frontend/playwright.config.ts`). Needs the backend running locally
+  (`cd backend && PYTHONPATH=. ./venv/bin/python -m uvicorn app.main:app --port 8000`
+  with a local `backend/.env`); the Next dev server starts automatically.
+  Run: `cd frontend && npx playwright test`. Specs use unique `e2e-*`
+  subdomains so runs never collide; delete those tenants after debugging
+  runs. Note: signup is rate-limited (5/hour/IP), so repeated full runs
+  need a backend restart.
 
 ### Conventions
 

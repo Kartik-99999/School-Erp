@@ -9,6 +9,7 @@ import { getStudents, Student } from "@/lib/api/students";
 import { getAcademicYears } from "@/lib/api/setup";
 import { Search, UserPlus, LogOut } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function HostelAllocationsPage() {
   const pathname = usePathname();
 
@@ -58,14 +59,14 @@ export default function HostelAllocationsPage() {
         room_id: selectedRoom,
         academic_year_id: activeYearId,
       });
-      alert("Student allocated successfully!");
+      toast.success("Student allocated successfully!");
       setIsAssignMode(false);
       setSelectedStudent(null);
       setSelectedRoom("");
       setSearchStudent("");
       loadData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to allocate room. Ensure room has capacity.");
+      toast.error(err.response?.data?.detail || "Failed to allocate room. Ensure room has capacity.");
     } finally {
       setAssigning(false);
     }
@@ -77,7 +78,7 @@ export default function HostelAllocationsPage() {
       await vacateRoom(allocId);
       loadData();
     } catch (err) {
-      alert("Failed to vacate room.");
+      toast.error("Failed to vacate room.");
     }
   };
 

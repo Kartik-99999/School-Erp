@@ -1,6 +1,7 @@
 "use client";
 import React, { useState } from "react";
 import api from "@/lib/axios";
+import toast from "react-hot-toast";
 import {
   Megaphone,
   Image as ImageIcon,
@@ -26,12 +27,12 @@ export default function TeacherFeedUploadPage() {
         target_audience: "Students",
         is_pinned: false,
       });
-      alert("Post published successfully to the Student Feed!");
+      toast.success("Post published successfully to the Student Feed!");
       setTitle("");
       setBody("");
     } catch (err) {
       console.error(err);
-      alert("Failed to publish post.");
+      toast.error("Failed to publish post.");
     } finally {
       setPublishing(false);
     }

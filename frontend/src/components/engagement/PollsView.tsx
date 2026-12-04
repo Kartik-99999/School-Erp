@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { BarChart3 } from "lucide-react";
 import { getPolls, votePoll, Poll } from "@/lib/api/polls";
 
+import toast from "react-hot-toast";
 // School-wide (audience-filtered) polls — same for any signed-in user, so no child scoping.
 export default function PollsView() {
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -45,7 +46,7 @@ export default function PollsView() {
       await votePoll(poll.id, optionId);
     } catch (e) {
       console.error("Vote failed", e);
-      alert("Couldn't record your vote. Please try again.");
+      toast.error("Couldn't record your vote. Please try again.");
       await load();
     } finally {
       setBusy(null);

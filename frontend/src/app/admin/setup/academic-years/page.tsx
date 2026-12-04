@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import api from "@/lib/axios";
 import { Calendar, CheckCircle, Clock, Search, Edit, Plus, X } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function AcademicYearsSetupPage() {
   const [years, setYears] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +41,7 @@ export default function AcademicYearsSetupPage() {
       fetchYears(); // Refresh the list
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.detail || err.message || "Failed to create academic year");
+      toast.error(err.response?.data?.detail || err.message || "Failed to create academic year");
     } finally {
       setSubmitting(false);
     }

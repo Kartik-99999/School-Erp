@@ -8,6 +8,7 @@ import { getMessageLogs, sendBroadcast } from "@/lib/api/communication";
 import { getClasses, Class } from "@/lib/api/setup";
 import { MessageSquare, Send, History } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function BroadcastMessagingPage() {
   const pathname = usePathname();
 
@@ -51,11 +52,11 @@ export default function BroadcastMessagingPage() {
         target_class_id: form.target_class_id || undefined,
         subject: form.channel === "Email" ? form.subject : undefined,
       });
-      alert(res.message);
+      toast.success(res.message);
       setForm({ ...form, message_content: "", subject: "" });
       loadData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Broadcast failed.");
+      toast.error(err.response?.data?.detail || "Broadcast failed.");
     } finally {
       setSending(false);
     }

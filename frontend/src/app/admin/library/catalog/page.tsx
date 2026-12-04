@@ -7,6 +7,7 @@ import { DataTable } from "@/components/ui/DataTable";
 import { getBooks, createBook, lookupIsbn } from "@/lib/api/library";
 import { Plus, Search, BookMarked, DownloadCloud } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function CatalogPage() {
   const pathname = usePathname();
 
@@ -62,7 +63,7 @@ export default function CatalogPage() {
         publisher: res.data.publisher || prev.publisher,
       }));
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Book not found in Open Library");
+      toast.error(err.response?.data?.detail || "Book not found in Open Library");
     } finally {
       setLookingUp(false);
     }
@@ -73,7 +74,7 @@ export default function CatalogPage() {
     setSaving(true);
     try {
       const res = await createBook(form);
-      alert(res.message || "Book added to catalog successfully");
+      toast.success(res.message || "Book added to catalog successfully");
       setIsModalOpen(false);
       setForm({
         title: "",
@@ -87,7 +88,7 @@ export default function CatalogPage() {
       });
       loadData(search);
     } catch (err: any) {
-      alert("Failed to add book");
+      toast.error("Failed to add book");
     } finally {
       setSaving(false);
     }

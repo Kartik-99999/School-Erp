@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea, Label } from "@/components/ui/Input";
 import { Info } from "lucide-react";
+import toast from "react-hot-toast";
 import {
   getAcademicYears,
   getClasses,
@@ -47,12 +48,27 @@ function ContactBlock({
       <p className="text-sm font-semibold text-ink mb-2">{title}</p>
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <div>
-          <Label required={required}>Name</Label>
-          <Input required={required} value={val("name")} onChange={on("name")} />
+          <Label required={required} htmlFor={`${prefix}-name`}>
+            Name
+          </Label>
+          <Input
+            id={`${prefix}-name`}
+            required={required}
+            value={val("name")}
+            onChange={on("name")}
+          />
         </div>
         <div>
-          <Label required={required}>Mobile</Label>
-          <Input required={required} type="tel" value={val("phone")} onChange={on("phone")} />
+          <Label required={required} htmlFor={`${prefix}-phone`}>
+            Mobile
+          </Label>
+          <Input
+            id={`${prefix}-phone`}
+            required={required}
+            type="tel"
+            value={val("phone")}
+            onChange={on("phone")}
+          />
         </div>
         <div>
           <Label>Email</Label>
@@ -210,7 +226,7 @@ export function StudentForm({
     try {
       await onSubmit(buildPayload());
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to save");
+      toast.error(err.response?.data?.detail || "Failed to save");
       setLoading(false);
     }
   };
@@ -236,8 +252,11 @@ export function StudentForm({
             </Select>
           </div>
           <div>
-            <Label required>Class</Label>
+            <Label required htmlFor="student-class">
+              Class
+            </Label>
             <Select
+              id="student-class"
               required
               value={formData.current_class_id}
               onChange={(e) => {
@@ -254,8 +273,11 @@ export function StudentForm({
             </Select>
           </div>
           <div>
-            <Label required>Section</Label>
+            <Label required htmlFor="student-section">
+              Section
+            </Label>
             <Select
+              id="student-section"
               required
               value={formData.current_section_id}
               onChange={(e) => set("current_section_id", e.target.value)}
@@ -282,24 +304,33 @@ export function StudentForm({
       <FormSection title="Student Personal Details">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <div>
-            <Label required>First Name</Label>
+            <Label required htmlFor="student-first-name">
+              First Name
+            </Label>
             <Input
+              id="student-first-name"
               required
               value={formData.first_name}
               onChange={(e) => set("first_name", e.target.value)}
             />
           </div>
           <div>
-            <Label required>Last Name</Label>
+            <Label required htmlFor="student-last-name">
+              Last Name
+            </Label>
             <Input
+              id="student-last-name"
               required
               value={formData.last_name}
               onChange={(e) => set("last_name", e.target.value)}
             />
           </div>
           <div>
-            <Label required>Date of Birth</Label>
+            <Label required htmlFor="student-dob">
+              Date of Birth
+            </Label>
             <Input
+              id="student-dob"
               required
               type="date"
               value={formData.dob}

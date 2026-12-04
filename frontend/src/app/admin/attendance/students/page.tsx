@@ -11,6 +11,7 @@ import { getStudents, Student } from "@/lib/api/students";
 import { getStudentDailyAttendance, markStudentBulkAttendance } from "@/lib/api/attendance";
 import { Save, AlertTriangle, Users } from "lucide-react";
 
+import toast from "react-hot-toast";
 const STATUSES = ["Present", "Absent", "Late", "Half Day"];
 const statusStyle: Record<string, string> = {
   Present: "bg-success-bg text-success-text border-success-border",
@@ -70,7 +71,7 @@ export default function StudentAttendancePage() {
       setStudents(stds);
       setAttendanceData(newAttData);
     } catch (err) {
-      alert("Failed to load data");
+      toast.error("Failed to load data");
     } finally {
       setLoading(false);
     }
@@ -104,12 +105,12 @@ export default function StudentAttendancePage() {
         section_id: selectedSection,
         attendance_records: records,
       });
-      alert("Attendance saved.");
+      toast.success("Attendance saved.");
     } catch (err: any) {
       let msg = err.response?.data?.detail;
       if (Array.isArray(msg))
         msg = msg.map((m: any) => `${m.loc[m.loc.length - 1]}: ${m.msg}`).join("\n");
-      alert(msg || "Failed to save attendance");
+      toast.error(msg || "Failed to save attendance");
     } finally {
       setSaving(false);
     }

@@ -7,6 +7,7 @@ import { getNotices, createNotice, togglePinNotice } from "@/lib/api/communicati
 import { getClasses, Class } from "@/lib/api/setup";
 import { Pin, Megaphone, Plus } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function NoticeboardPage() {
   const pathname = usePathname();
 
@@ -59,7 +60,7 @@ export default function NoticeboardPage() {
       });
       loadData();
     } catch (err) {
-      alert("Failed to create notice.");
+      toast.error("Failed to create notice.");
     } finally {
       setSaving(false);
     }
@@ -70,7 +71,7 @@ export default function NoticeboardPage() {
       await togglePinNotice(id, !current);
       loadData();
     } catch (err) {
-      alert("Failed to pin/unpin notice.");
+      toast.error("Failed to pin/unpin notice.");
     }
   };
 

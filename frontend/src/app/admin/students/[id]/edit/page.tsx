@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { StudentForm, emptyStudentForm } from "@/components/students/StudentForm";
 import { updateStudent } from "@/lib/api/students";
 
+import toast from "react-hot-toast";
 /** Flatten a StudentProfileResponse (student + nested parent + medical) into the
  * flat key/value shape StudentForm expects. */
 function flatten(s: any): Record<string, string> {
@@ -52,7 +53,7 @@ export default function EditStudentPage() {
       .get(`/students/${id}`)
       .then((res) => setInitial(flatten(res.data.data)))
       .catch(() => {
-        alert("Failed to load student");
+        toast.error("Failed to load student");
         router.push("/admin/students");
       });
   }, [id, router]);
@@ -70,7 +71,7 @@ export default function EditStudentPage() {
         submitLabel="Save Changes"
         onSubmit={async (payload) => {
           await updateStudent(id as string, payload);
-          alert("Student updated.");
+          toast.success("Student updated.");
           router.push(`/admin/students/${id}`);
         }}
       />

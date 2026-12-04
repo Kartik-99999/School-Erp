@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { BookOpen, Clock, Upload, CheckCircle, FileText, AlertCircle, X } from "lucide-react";
 import api from "@/lib/axios";
 
+import toast from "react-hot-toast";
 export default function HomeworkPage() {
   const [activeTab, setActiveTab] = useState("Pending");
   const [selectedHw, setSelectedHw] = useState<any>(null);
@@ -34,7 +35,7 @@ export default function HomeworkPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file) return alert("Please select a file to upload.");
+    if (!file) return toast.error("Please select a file to upload.");
 
     setIsSubmitting(true);
     try {
@@ -50,7 +51,7 @@ export default function HomeworkPage() {
       setActiveTab("Submitted");
     } catch (err) {
       console.error("Failed to submit homework", err);
-      alert("Submission failed");
+      toast.error("Submission failed");
     } finally {
       setIsSubmitting(false);
     }

@@ -15,6 +15,7 @@ import { getStudents, Student } from "@/lib/api/students";
 import { downloadFile } from "@/lib/download";
 import { Calculator, Download, FileText } from "lucide-react";
 
+import toast from "react-hot-toast";
 const tabs = [
   { href: "/admin/exams/setup", label: "Configuration" },
   { href: "/admin/exams/marks", label: "Marks Entry" },
@@ -54,7 +55,7 @@ export default function ExamResultsPage() {
       const res = await getExamResults(selectedExam);
       setResults(res.data || []);
     } catch {
-      alert("Failed to load results");
+      toast.error("Failed to load results");
     } finally {
       setLoading(false);
     }
@@ -68,10 +69,10 @@ export default function ExamResultsPage() {
     setProcessing(true);
     try {
       await processExamResults(selectedExam);
-      alert("Results processed and published.");
+      toast.success("Results processed and published.");
       loadResults();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to process results");
+      toast.error(err.response?.data?.detail || "Failed to process results");
     } finally {
       setProcessing(false);
     }
@@ -91,7 +92,7 @@ export default function ExamResultsPage() {
       const full = getReportCardUrl(selectedExam, studentId);
       await downloadFile(full.replace(api.defaults.baseURL || "", ""), `report_card.pdf`);
     } catch {
-      alert("Could not generate the report card.");
+      toast.error("Could not generate the report card.");
     }
   };
 

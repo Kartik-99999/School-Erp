@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Users, DollarSign, BookOpenCheck, Download } from "lucide-react";
 import { downloadFile } from "@/lib/download";
 
+import toast from "react-hot-toast";
 const reports = [
   {
     title: "Student Strength",
@@ -41,7 +42,7 @@ export default function AdminReportsHubPage() {
       await downloadFile(path, file);
     } catch (err) {
       console.error(err);
-      alert("Could not generate the report.");
+      toast.error("Could not generate the report.");
     } finally {
       setBusy(null);
     }

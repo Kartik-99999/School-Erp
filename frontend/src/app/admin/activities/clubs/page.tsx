@@ -11,6 +11,7 @@ import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Sparkles, Plus, Users, Trash2, CalendarDays } from "lucide-react";
 
+import toast from "react-hot-toast";
 interface Club {
   id: string;
   name: string;
@@ -73,7 +74,7 @@ export default function ClubsPage() {
       setShowForm(false);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Failed to save club");
+      toast.error(e.response?.data?.detail || "Failed to save club");
     }
   };
 
@@ -96,7 +97,7 @@ export default function ClubsPage() {
       setMembers(res.data?.data || []);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Could not add student");
+      toast.error(e.response?.data?.detail || "Could not add student");
     }
   };
   const removeMember = async (membershipId: string) => {
@@ -112,12 +113,12 @@ export default function ClubsPage() {
       const form = new FormData();
       form.append("file", file);
       const res = await api.post(`/activities/clubs/${membersFor.id}/members/bulk`, form);
-      alert(res.data?.message || "Imported");
+      toast.success(res.data?.message || "Imported");
       const r = await api.get(`/activities/clubs/${membersFor.id}/members`);
       setMembers(r.data?.data || []);
       load();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Import failed");
+      toast.error(err.response?.data?.detail || "Import failed");
     } finally {
       e.target.value = "";
     }

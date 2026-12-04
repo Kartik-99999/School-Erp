@@ -13,6 +13,7 @@ import { getStudents, Student } from "@/lib/api/students";
 import { getAcademicYears, getClasses, Class } from "@/lib/api/setup";
 import { Search, MapPin, UserPlus } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function TransportAssignmentsPage() {
   const pathname = usePathname();
 
@@ -74,12 +75,12 @@ export default function TransportAssignmentsPage() {
         stop_id: targetStopId,
         academic_year_id: activeYearId,
       });
-      alert(`Successfully assigned ${targetStudent.first_name} to route.`);
+      toast.success(`Successfully assigned ${targetStudent.first_name} to route.`);
       setTargetStudent(null);
       setTargetStopId("");
       selectRoute(selectedRoute.id); // Reload
     } catch (err: any) {
-      alert(
+      toast.error(
         err.response?.data?.detail ||
           "Failed to assign. Student may already be assigned to a route."
       );

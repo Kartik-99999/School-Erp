@@ -4,6 +4,7 @@ import { MessageSquare, Send, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getMyMessages, sendMyMessage } from "@/lib/api/messaging";
 
+import toast from "react-hot-toast";
 const fmt = (d?: string) =>
   d
     ? new Date(d).toLocaleString("en-IN", {
@@ -45,7 +46,7 @@ export default function ParentMessagesPage() {
       setText("");
       await load();
     } catch (err: any) {
-      alert(err?.response?.data?.detail || "Failed to send message.");
+      toast.error(err?.response?.data?.detail || "Failed to send message.");
     } finally {
       setSending(false);
     }

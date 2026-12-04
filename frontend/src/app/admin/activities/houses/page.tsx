@@ -11,6 +11,7 @@ import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Shield, Plus, Trophy, Users, Trash2, Award } from "lucide-react";
 
+import toast from "react-hot-toast";
 interface House {
   id: string;
   name: string;
@@ -74,7 +75,7 @@ export default function HousesPage() {
       setShowForm(false);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.detail || "Failed to save house");
+      toast.error(e.response?.data?.detail || "Failed to save house");
     }
   };
 
@@ -122,12 +123,12 @@ export default function HousesPage() {
       const form = new FormData();
       form.append("file", file);
       const res = await api.post(`/activities/houses/${membersFor.id}/members/bulk`, form);
-      alert(res.data?.message || "Imported");
+      toast.success(res.data?.message || "Imported");
       const r = await api.get(`/activities/houses/${membersFor.id}/members`);
       setMembers(r.data?.data || []);
       load();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Import failed");
+      toast.error(err.response?.data?.detail || "Import failed");
     } finally {
       e.target.value = "";
     }

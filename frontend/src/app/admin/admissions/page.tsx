@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { UserPlus, CheckCircle, Clock, XCircle, Search, Plus } from "lucide-react";
 
+import toast from "react-hot-toast";
 const stageVariant = (stage: string) =>
   stage === "Admitted" ? "success" : stage === "Rejected" ? "danger" : "warning";
 const stageIcon = (stage: string) =>
@@ -66,7 +67,7 @@ export default function AdminAdmissionsPage() {
       fetchEnquiries();
     } catch (err) {
       console.error(err);
-      alert("Failed to create enquiry");
+      toast.error("Failed to create enquiry");
     } finally {
       setSubmitting(false);
     }
@@ -81,7 +82,7 @@ export default function AdminAdmissionsPage() {
       setReviewEnquiry(null);
     } catch (err) {
       console.error(err);
-      alert("Failed to update stage");
+      toast.error("Failed to update stage");
     }
   };
 
@@ -90,10 +91,10 @@ export default function AdminAdmissionsPage() {
       const res = await api.post(`/admissions/enquiries/${id}/convert`);
       fetchEnquiries();
       setReviewEnquiry(null);
-      alert(res.data?.message || "Converted to student.");
+      toast.success(res.data?.message || "Converted to student.");
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.detail || "Failed to convert to student");
+      toast.error(err.response?.data?.detail || "Failed to convert to student");
     }
   };
 

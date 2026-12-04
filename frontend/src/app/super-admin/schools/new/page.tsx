@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { createSchool } from "@/lib/api/superAdmin";
 import { BASE_DOMAIN } from "@/lib/config";
 
+import toast from "react-hot-toast";
 export default function NewSchoolPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -34,7 +35,7 @@ export default function NewSchoolPage() {
       }
     } catch (error) {
       console.error(error);
-      alert("Failed to create school. Subdomain might be taken.");
+      toast.error("Failed to create school. Subdomain might be taken.");
     } finally {
       setLoading(false);
     }

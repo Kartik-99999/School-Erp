@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import api from "@/lib/axios";
 import { BookOpen, Calendar, Book, Clock, Edit, Trash2 } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function AdminAcademicsPage() {
   const [periods, setPeriods] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -17,7 +18,7 @@ export default function AdminAcademicsPage() {
       setPeriods(res.data.data);
     } catch (err) {
       console.error(err);
-      alert("Failed to load academic periods");
+      toast.error("Failed to load academic periods");
     } finally {
       setLoading(false);
     }

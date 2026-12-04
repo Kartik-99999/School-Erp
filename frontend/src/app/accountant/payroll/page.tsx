@@ -6,6 +6,7 @@ import { ColumnDef } from "@tanstack/react-table";
 import api from "@/lib/axios";
 import { Download, RefreshCw, Calculator, DollarSign, CheckCircle2 } from "lucide-react";
 
+import toast from "react-hot-toast";
 interface Employee {
   id: string;
   first_name: string;
@@ -55,10 +56,10 @@ export default function PayrollPage() {
     setProcessing(true);
     try {
       await api.post("/payroll/process", { month, year });
-      alert(`Payroll processed successfully for ${month} ${year}`);
+      toast.success(`Payroll processed successfully for ${month} ${year}`);
     } catch (error) {
       console.error("Error processing payroll:", error);
-      alert("Failed to process payroll.");
+      toast.error("Failed to process payroll.");
     } finally {
       setProcessing(false);
     }
@@ -80,7 +81,7 @@ export default function PayrollPage() {
       link.remove();
     } catch (error) {
       console.error("Error downloading ZIP:", error);
-      alert("Failed to download payslips.");
+      toast.error("Failed to download payslips.");
     } finally {
       setDownloading(false);
     }

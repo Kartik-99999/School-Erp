@@ -5,6 +5,7 @@ import { DataTable } from "@/components/ui/DataTable";
 import { getSchools, updateSchoolStatus, updateSchool, deleteSchool } from "@/lib/api/superAdmin";
 import { MoreVertical, CheckCircle, XCircle, Clock, Edit, Trash2 } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function SuperAdminSchoolsPage() {
   const [schools, setSchools] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,7 +33,7 @@ export default function SuperAdminSchoolsPage() {
       await updateSchoolStatus(id, status);
       loadData();
     } catch (e) {
-      alert("Failed to update status");
+      toast.error("Failed to update status");
     }
   };
 
@@ -47,7 +48,7 @@ export default function SuperAdminSchoolsPage() {
       await deleteSchool(id);
       loadData();
     } catch (e: any) {
-      alert("Failed to delete school. " + (e.response?.data?.detail || ""));
+      toast.error("Failed to delete school. " + (e.response?.data?.detail || ""));
     }
   };
 
@@ -65,7 +66,7 @@ export default function SuperAdminSchoolsPage() {
       setEditingSchool(null);
       loadData();
     } catch (e: any) {
-      alert("Failed to save changes. " + (e.response?.data?.detail || ""));
+      toast.error("Failed to save changes. " + (e.response?.data?.detail || ""));
     }
   };
 

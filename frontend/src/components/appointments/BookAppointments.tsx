@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { CalendarClock, CalendarDays, Inbox, Clock, User, CheckCircle2, ChevronRight, AlertCircle } from "lucide-react";
 import { getOpenSlots, getMyAppointments, bookAppointment, Slot, Appointment } from "@/lib/api/appointments";
 
+import toast from "react-hot-toast";
 const fmt = (iso?: string) => {
   if (!iso) return "";
   try {
@@ -56,7 +57,7 @@ export default function BookAppointments() {
         ...p,
       ]);
     } catch (e: any) {
-      alert(e?.response?.status === 409 ? "That slot was just taken — please pick another." : "Couldn't book the appointment.");
+      toast.error(e?.response?.status === 409 ? "That slot was just taken — please pick another." : "Couldn't book the appointment.");
       load();
     } finally {
       setBusy(null);

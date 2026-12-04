@@ -20,6 +20,7 @@ import {
 } from "@/lib/api/setup";
 import { BookOpen, Plus, Check } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function SubjectsPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [classes, setClasses] = useState<Class[]>([]);
@@ -87,7 +88,7 @@ export default function SubjectsPage() {
         setMapped((p) => new Set(p).add(subjectId));
       }
     } catch {
-      alert("Failed to update mapping.");
+      toast.error("Failed to update mapping.");
     } finally {
       setBusy(null);
     }

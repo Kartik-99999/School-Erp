@@ -10,6 +10,7 @@ import {
 } from "@/lib/api/staff";
 import { User, Phone, Briefcase, Download, Wallet, AlertCircle } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function StaffProfilePage() {
   const params = useParams();
   const id = params.id as string;
@@ -62,11 +63,11 @@ export default function StaffProfilePage() {
         deductions: JSON.parse(salaryForm.deductions),
       };
       await createSalaryStructure(payload);
-      alert("Salary structure saved!");
+      toast.success("Salary structure saved!");
       setIsSalaryFormOpen(false);
       fetchData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to save salary structure. (Ensure valid JSON)");
+      toast.error(err.response?.data?.detail || "Failed to save salary structure. (Ensure valid JSON)");
     }
   };
 

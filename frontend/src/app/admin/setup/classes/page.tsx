@@ -12,6 +12,7 @@ import {
 } from "@/lib/api/setup";
 import { Layers, Search, Filter, Plus, X, Trash2 } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function ClassesSetupPage() {
   const [classes, setClasses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,7 +63,7 @@ export default function ClassesSetupPage() {
       setClasses(enrichedClasses);
     } catch (err) {
       console.error(err);
-      alert("Failed to load classes");
+      toast.error("Failed to load classes");
     } finally {
       setLoading(false);
     }
@@ -83,7 +84,7 @@ export default function ClassesSetupPage() {
       setClassNumeric("");
       fetchData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to create class");
+      toast.error(err.response?.data?.detail || "Failed to create class");
     } finally {
       setSubmitting(false);
     }
@@ -100,7 +101,7 @@ export default function ClassesSetupPage() {
       setSelectedClassId(null);
       fetchData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to create section");
+      toast.error(err.response?.data?.detail || "Failed to create section");
     } finally {
       setSubmitting(false);
     }
@@ -117,7 +118,7 @@ export default function ClassesSetupPage() {
       await deleteClass(id);
       fetchData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to delete class");
+      toast.error(err.response?.data?.detail || "Failed to delete class");
     }
   };
 
@@ -127,7 +128,7 @@ export default function ClassesSetupPage() {
       await deleteSection(id);
       fetchData();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to delete section");
+      toast.error(err.response?.data?.detail || "Failed to delete section");
     }
   };
 

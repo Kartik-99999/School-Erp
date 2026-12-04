@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { getBuildings, createBuilding, getRooms, createRoom } from "@/lib/api/hostel";
 import { Plus, Home, BedDouble } from "lucide-react";
 
+import toast from "react-hot-toast";
 const tabs = [
   { href: "/admin/hostel/rooms", label: "Buildings & Rooms" },
   { href: "/admin/hostel/allocations", label: "Room Allocations" },
@@ -61,19 +62,19 @@ export default function HostelRoomsPage() {
       setBuildingForm({ name: "", type: "Co-ed", warden_name: "", warden_contact: "" });
       loadBaseData();
     } catch {
-      alert("Failed to add building");
+      toast.error("Failed to add building");
     }
   };
   const handleRoomSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedBuilding) return alert("Please select a building first.");
+    if (!selectedBuilding) return toast.error("Please select a building first.");
     try {
       await createRoom({ ...roomForm, building_id: selectedBuilding });
       setIsRoomModalOpen(false);
       setRoomForm({ room_number: "", room_type: "Double", capacity: 2, monthly_fee: 0 });
       getRooms(selectedBuilding).then((res) => setRooms(res.data || []));
     } catch {
-      alert("Failed to add room");
+      toast.error("Failed to add room");
     }
   };
 

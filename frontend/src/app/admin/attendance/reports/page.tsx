@@ -13,6 +13,7 @@ import { getAttendanceThreshold, getMonthlyRegisterUrl } from "@/lib/api/attenda
 import { downloadFile } from "@/lib/download";
 import { Download, AlertCircle } from "lucide-react";
 
+import toast from "react-hot-toast";
 const tabs = [
   { href: "/admin/attendance/students", label: "Student Attendance" },
   { href: "/admin/attendance/staff", label: "Staff Attendance" },
@@ -59,7 +60,7 @@ export default function AttendanceReportsPage() {
       await downloadFile(path, `attendance_register_${regMonth}.pdf`);
     } catch (err) {
       console.error(err);
-      alert("Could not generate the register.");
+      toast.error("Could not generate the register.");
     } finally {
       setDownloading(false);
     }

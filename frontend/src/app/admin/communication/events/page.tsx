@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { getEvents, createEvent } from "@/lib/api/communication";
 import { Plus, Calendar as CalendarIcon, MapPin, Tag } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function EventsCalendarPage() {
   const pathname = usePathname();
 
@@ -56,7 +57,7 @@ export default function EventsCalendarPage() {
       });
       loadData();
     } catch (err) {
-      alert("Failed to create event.");
+      toast.error("Failed to create event.");
     } finally {
       setSaving(false);
     }

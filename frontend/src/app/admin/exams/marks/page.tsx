@@ -25,6 +25,7 @@ import {
 import { getStudents, Student } from "@/lib/api/students";
 import { Save, Plus, FileText } from "lucide-react";
 
+import toast from "react-hot-toast";
 const tabs = [
   { href: "/admin/exams/setup", label: "Configuration" },
   { href: "/admin/exams/marks", label: "Marks Entry" },
@@ -101,7 +102,7 @@ export default function MarksEntryPage() {
       setStudents(stList);
       setMarksData(newMarks);
     } catch {
-      alert("Failed to load marks");
+      toast.error("Failed to load marks");
     } finally {
       setLoading(false);
     }
@@ -130,9 +131,9 @@ export default function MarksEntryPage() {
           is_absent: marksData[sid].is_absent,
         })),
       });
-      alert("Marks saved.");
+      toast.success("Marks saved.");
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to save marks (ensure marks ≤ max).");
+      toast.error(err.response?.data?.detail || "Failed to save marks (ensure marks ≤ max).");
     } finally {
       setSaving(false);
     }
@@ -147,7 +148,7 @@ export default function MarksEntryPage() {
       const res = await getExamSchedules(selectedExam);
       setSchedules(res.data || []);
     } catch {
-      alert("Failed to create subject schedule");
+      toast.error("Failed to create subject schedule");
     }
   };
 

@@ -8,6 +8,7 @@ import { getBooks, issueBook, getIssues, returnBook } from "@/lib/api/library";
 import { getStudents, Student } from "@/lib/api/students";
 import { Search, CornerDownRight, Undo2, AlertTriangle } from "lucide-react";
 
+import toast from "react-hot-toast";
 export default function IssueReturnDeskPage() {
   const pathname = usePathname();
 
@@ -69,7 +70,7 @@ export default function IssueReturnDeskPage() {
         student_id: selectedStudent.id,
         due_date: dueDate,
       });
-      alert(res.message);
+      toast.success(res.message);
       setIsIssueMode(false);
       setSelectedStudent(null);
       setSelectedBook(null);
@@ -80,7 +81,7 @@ export default function IssueReturnDeskPage() {
       const bRes = await getBooks();
       setBooks(bRes.data || []);
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to issue book");
+      toast.error(err.response?.data?.detail || "Failed to issue book");
     } finally {
       setAssigning(false);
     }
@@ -90,10 +91,10 @@ export default function IssueReturnDeskPage() {
     if (!confirm("Confirm returning this book?")) return;
     try {
       const res = await returnBook(issueId);
-      alert(res.message);
+      toast.success(res.message);
       loadIssues();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to return book");
+      toast.error(err.response?.data?.detail || "Failed to return book");
     }
   };
 

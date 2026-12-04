@@ -25,6 +25,7 @@ import {
 } from "@/lib/api/academics";
 import { Download, Plus, Clock, Sparkles, Trash2, Upload } from "lucide-react";
 
+import toast from "react-hot-toast";
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export default function TimetablePage() {
@@ -95,7 +96,7 @@ export default function TimetablePage() {
       const res = await getTimetable(selectedClass, selectedSection);
       setTimetable(res.data || []);
     } catch (e) {
-      alert("Failed to load timetable");
+      toast.error("Failed to load timetable");
     } finally {
       setLoading(false);
     }
@@ -112,10 +113,10 @@ export default function TimetablePage() {
         section_id: selectedSection,
         academic_year_id: activeYearId,
       });
-      alert("AI Timetable generated successfully!");
+      toast.success("AI Timetable generated successfully!");
       loadTimetable();
     } catch (err: any) {
-      alert(
+      toast.error(
         err.response?.data?.detail ||
           "Failed to generate AI timetable. Ensure you have subjects and teachers."
       );
@@ -135,7 +136,7 @@ export default function TimetablePage() {
     setImporting(true);
     try {
       const res = await bulkImportTimetable(formData);
-      alert(
+      toast.error(
         `Import complete! Successfully imported ${res.data.success_count} slots. Errors: ${res.data.failed_count}`
       );
       if (res.data.failed_count > 0) {
@@ -145,7 +146,7 @@ export default function TimetablePage() {
         loadTimetable();
       }
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to import timetable");
+      toast.error(err.response?.data?.detail || "Failed to import timetable");
     } finally {
       setImporting(false);
       e.target.value = "";
@@ -161,7 +162,7 @@ export default function TimetablePage() {
       const perRes = await getPeriods();
       setPeriods(perRes.data.sort((a: any, b: any) => a.start_time.localeCompare(b.start_time)));
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to create period");
+      toast.error(err.response?.data?.detail || "Failed to create period");
     }
   };
 
@@ -180,7 +181,7 @@ export default function TimetablePage() {
       setIsSlotModalOpen(false);
       loadTimetable();
     } catch (err: any) {
-      alert(err.response?.data?.detail || "Failed to assign slot. Check for conflicts.");
+      toast.error(err.response?.data?.detail || "Failed to assign slot. Check for conflicts.");
     }
   };
 
@@ -190,7 +191,7 @@ export default function TimetablePage() {
       await deleteTimetableSlot(slotId);
       loadTimetable();
     } catch (err) {
-      alert("Failed to delete slot");
+      toast.error("Failed to delete slot");
     }
   };
 
