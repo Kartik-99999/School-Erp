@@ -155,3 +155,9 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - `backend/app/services/communications.py` (new): notices + fan-out, broadcast recipients/log/fanout, events, polls, galleries
 - `endpoints/communication.py`: 569 -> ~220 lines
 - Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
+
+## G19-rest probes (8453b04, pushed) — G19 COMPLETE
+- `perf_probe.py`: + attendance bulk x50, register PDF, CSV import x20, multi-tenant alternating search with live isolation assertion (0 cross-tenant rows)
+- Batched register fetch (1 query vs N); `test_monthly_register_pdf` covers it
+- Measured local (200+100 rows): login ~200ms, search/dues/att 3-6ms, register PDF ~1.9s (WeasyPrint render dominates), CSV x20 ~7.4s (bcrypt CPU, thread-offloaded) — both flagged as G11 backgrounding candidates
+- Suite now 238/238 green
