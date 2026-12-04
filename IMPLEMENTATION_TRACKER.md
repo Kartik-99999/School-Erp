@@ -113,3 +113,10 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - `__tests__/errors.test.ts`: 5 tests; suite 9/9 green, `tsc --noEmit` clean
 - Note: commit 8c24f05 carried only 1 file (bad pathspec aborted first `git add`); remainder in 9a92c6c
 - CI status on 9a92c6c: pending (Actions backlog observed)
+
+## G13-rest deep links (b4c53fa, pushed)
+- `mobile/src/lib/deeplink.ts`: per-school scheme (`erpcore{safe}`, matches app.config.js), full linking config (44 routes), push-payload contract `{target: "notices/42"}`
+- `mobile/src/lib/linking.ts`: typed nav ref + tap handler (drops taps when signed out/unready); real param-list types (Home/Notices/Profile/Root) instead of `any`
+- `NoticeDetailScreen` accepts `noticeId` via list-fetch fallback; App wires `linking`+`ref`; tap TODO closed
+- `__tests__/deeplink.test.ts`: 8 tests; suite 17/17 green, tsc clean; all config routes cross-checked present in navigator
+- Backend has no push sender yet (tokens stored only) — payload contract documented for when one is built
