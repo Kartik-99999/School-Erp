@@ -650,6 +650,20 @@ async def reset_password_confirm(
     # Reset = possible account recovery: kill every existing session.
     _bump_token_version(user)
     reset.used_at = now
+    # Completing a reset ends the whole recovery episode: burn every OTHER
+    # outstanding link for this user, so an older emailed link can't reset
+    # the password again afterwards (S01-AUTH-F3).
+    from sqlalchemy import update
+
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.id != reset.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
     db.add(user)
     db.add(reset)
     await _revoke_user_refresh_tokens(db, user.id)

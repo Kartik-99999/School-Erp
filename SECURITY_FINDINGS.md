@@ -14,6 +14,10 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-H3 | Unbounded uploads | High | High | FIXED | 20MB Content-Length middleware (413) + `read_bounded_upload` at all 12 read sites (5 doc/image + 7 CSV, new 5MB CSV cap); unit + middleware + endpoint tests |
 | M2-S01-PAY-F1 | Receipt backstop | Medium | High | FIXED | Claimed unique receipt index didn't exist. Migration 0007 adds it (partial, NULL-safe) with brownfield guards; dead except-branch is now live; DB rejection test |
 | M2-S01-PAY-F9 | Ad-hoc double-bill | Medium | High | FIXED | Check-then-insert raced. Partial unique index (0007) + savepoint-scoped reselect in `create_adhoc_due`; concurrent test, negative-controlled |
+| M2-S01-PAY-F6 | Verify ownership | Medium | High | FIXED | Any student/parent could verify anyone's order. Verify now checks order-notes student against payable set (403); own/other tests |
+| M2-S01-PAY-F7 | Webhook order binding | Medium | High | FIXED | Crossed order/payment pairs settled silently. `get_captured_paise` requires `payment.order_id == order_id` (400); mocks updated for API fidelity; mismatch test |
+| M2-S01-AUTH-F3 | Sibling reset links | Medium | High | FIXED | Older outstanding reset links survived a completed reset. Confirm now burns all sibling links; episode test |
+| M2-S01-RLS-F2 | Verifier semantics | Medium | High | FIXED | Startup gate checked names only. Now verifies predicate contents, special-table sets, audit ACL, exact function specs; 9 committed drift tests + 8 disposable-DB scenarios |
 | M2-SCAN-01 | push.py urlopen | — | High | FALSE POSITIVE | Bandit B310 on fixed https Expo constant; suppression corrected to `# nosec` |
 | M2-SCAN-02 | PROJECT_STATE.md | — | High | FALSE POSITIVE | Gitleaks `generic-api-key` on prose "HS256-forged" in old commit; allowlist at S14 |
 

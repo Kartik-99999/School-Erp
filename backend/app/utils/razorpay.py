@@ -136,12 +136,16 @@ def verify_webhook_signature(client: razorpay.Client, body, signature: str, secr
         return False
 
 
-async def get_captured_paise(client: razorpay.Client, payment_id: str) -> int:
+async def get_captured_paise(
+    client: razorpay.Client, payment_id: str, expected_order_id: str | None = None
+) -> int:
     """Return the integer paise actually CAPTURED for a payment on the school's account.
 
     Strict: only ``status == 'captured'`` settles dues — an ``authorized`` (but not
     captured) payment is NOT money collected and raises. Fail-closed 502 if the
     payment can't be confirmed (webhook treats 5xx as transient and is retried).
+    When ``expected_order_id`` is given, the payment must belong to that order
+    (400 otherwise — a permanent mismatch, never retried).
     """
     try:
         payment = await anyio.to_thread.run_sync(lambda: client.payment.fetch(payment_id))
@@ -157,6 +161,8 @@ async def get_captured_paise(client: razorpay.Client, payment_id: str) -> int:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Could not verify the captured payment amount with Razorpay.",
         )
+    if expected_order_id is not None and payment.get("order_id") != expected_order_id:
+        raise HTTPException(status_code=400, detail="Payment does not belong to this order.")
     try:
         return int(payment.get("amount", 0))
     except (TypeError, ValueError):

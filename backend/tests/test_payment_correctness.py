@@ -198,7 +198,9 @@ def _mock_rzp(
         return_value={"items": payments if payments is not None else []}
     )
     client.payment.fetch = MagicMock(
-        return_value={"status": payment_status, "amount": payment_amount}
+        # Real payment.fetch always includes order_id; required by the
+        # order-binding check (S01-PAY-F7).
+        return_value={"status": payment_status, "amount": payment_amount, "order_id": order_id}
     )
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
     monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
@@ -318,6 +320,44 @@ async def test_unauthorized_payment_attempts_fail(pay, ac, owner_session, monkey
         )
     ).status_code == 401
     assert (await ac.post(f"{API}/fees/payments/online/reconcile")).status_code == 401
+
+
+async def test_verify_enforces_order_ownership(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F6: a student can verify only their own order — student 2
+    presenting student 1's valid triple gets 403, not a receipt."""
+    _mock_rzp(monkeypatch, notes=_notes(pay, "s1"), payment_amount=19999)
+    h1 = await _login(ac, pay["s1"])
+    h2 = await _login(ac, pay["s2"])
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    triple = {
+        "razorpay_order_id": "order_1",
+        "razorpay_payment_id": pid,
+        "razorpay_signature": "sig",
+    }
+    r = await ac.post(f"{API}/fees/payments/online/verify", headers=h2, json=triple)
+    assert r.status_code == 403, r.text
+    assert await _receipt_count(owner_session, pid) == 0
+    r = await ac.post(f"{API}/fees/payments/online/verify", headers=h1, json=triple)
+    assert r.status_code == 200, r.text
+    assert await _receipt_count(owner_session, pid) == 1
+
+
+async def test_settle_rejects_payment_bound_to_another_order(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F7: a captured payment whose order_id differs from the order
+    being settled is rejected loudly (400) instead of settling the dues."""
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    client.payment.fetch = MagicMock(
+        return_value={"status": "captured", "amount": 19999, "order_id": "order_OTHER"}
+    )
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 400, r.text
+    assert "does not belong to this order" in r.text
+    assert await _receipt_count(owner_session, pid) == 0
 
 
 async def test_refund_reverses_dues_idempotently(pay, ac, owner_session, monkeypatch):

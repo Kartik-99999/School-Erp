@@ -629,6 +629,18 @@ async def verify_online_payment(
         raise HTTPException(
             status_code=400, detail="Payment verification failed (signature mismatch)."
         )
+    # Ownership (mirrors initiate): a student/parent may only verify their own
+    # (or their child's) order — the signature proves the payment is real, not
+    # that the caller may record it.
+    if token_data.role in ("Student", "Parent"):
+        order = await fetch_order(client, payload.razorpay_order_id)
+        try:
+            order_student = UUID((order.get("notes") or {}).get("student_id") or "")
+        except (ValueError, TypeError, AttributeError):
+            order_student = None
+        allowed = await _resolve_payable_student_ids(db, token_data)
+        if order_student is None or order_student not in allowed:
+            raise HTTPException(status_code=403, detail="You can only verify your own payments.")
     # record_online_payment re-verifies captured status via the API (an
     # authorized-but-uncaptured payment must never settle), then records.
     receipt = await record_online_payment(

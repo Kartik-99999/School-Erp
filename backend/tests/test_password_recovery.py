@@ -167,6 +167,29 @@ async def test_reset_confirm_single_use_expiry_and_policy(env, ac):
     assert r.status_code == 400
 
 
+async def test_reset_confirm_burns_sibling_links(env, ac):
+    """S01-AUTH-F3: completing a reset ends the recovery episode — an older
+    outstanding link for the same user must no longer work."""
+    await ac.post(f"{API}/auth/forgot-password", json={"email": env["email"]})
+    first = _raw_token(env["sent"][-1:])
+    await ac.post(f"{API}/auth/forgot-password", json={"email": env["email"]})
+    second = _raw_token(env["sent"][-1:])
+    assert first != second
+    r = await ac.post(
+        f"{API}/auth/reset-password/confirm", json={"token": second, "new_password": "N3w!Sib1ng"}
+    )
+    assert r.status_code == 200, r.text
+    r = await ac.post(
+        f"{API}/auth/reset-password/confirm", json={"token": first, "new_password": "N3w!Sib1ng2"}
+    )
+    assert r.status_code == 400, r.text
+    # The winner's password is the one that logs in.
+    r = await ac.post(
+        f"{API}/auth/login", data={"username": env["email"], "password": "N3w!Sib1ng"}
+    )
+    assert r.status_code == 200, r.text
+
+
 async def test_reset_kills_existing_sessions(env, ac):
     r = await ac.post(f"{API}/auth/login", data={"username": env["email"], "password": PW})
     old_access = r.json()["access_token"]

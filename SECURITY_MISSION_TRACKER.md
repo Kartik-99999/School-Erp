@@ -65,3 +65,12 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   (ad-hoc double-bill race) via migration 0007 (2 partial unique
   indexes, brownfield guards, verified up/down on disposable DB) +
   savepoint-scoped reselect; DB + concurrency tests, negative-controlled.
+
+## S01 batch 5
+- FIXED M2-S01-PAY-F6 (verify ownership) + M2-S01-PAY-F7 (order binding,
+  mocks updated); FIXED M2-S01-AUTH-F3 (sibling reset burn).
+- FIXED M2-S01-RLS-F2: startup verifier rewritten to check predicate
+  semantics, special-table policy sets, audit ACL, exact function specs;
+  9 committed drift regression tests + 8 disposable-DB scenarios, all fail
+  loudly on induced drift and pass clean.
+- Suite: 279/279 green.

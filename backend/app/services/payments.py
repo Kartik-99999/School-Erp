@@ -70,7 +70,7 @@ async def record_online_payment(
     # Authoritative capture check: event payloads are hints; the payment fetch
     # is proof. Uncaptured (authorized/failed) payments raise here (502) and are
     # NEVER recorded as settled.
-    captured_paise = await get_captured_paise(client, payment_id)
+    captured_paise = await get_captured_paise(client, payment_id, expected_order_id=order_id)
     try:
         student_uuid = UUID(student_raw)
         allocations = [

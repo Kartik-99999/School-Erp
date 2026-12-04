@@ -455,40 +455,93 @@ async def test_rls_verify_mocked(monkeypatch):
         return eng
 
     role_ok = [{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}]
+    tio = ["tenant_isolation"]
     plans_ok = ["plan_admin_write", "plan_read"]
-    ok = scripted([role_ok, [0], [], [], plans_ok, [6]])
-    await rls_verify.verify_rls_enforced(ok)  # must not raise
-    bad_role = scripted(
-        [[{"rolname": "postgres", "rolsuper": True, "rolbypassrls": False}], [0], [], [6]]
-    )
+    sem_ok = [
+        ("schools", "tenant_isolation", "ALL", "id = app.current_tenant OR app.bypass_rls", ""),
+        ("refresh_tokens", "tenant_isolation", "ALL", "app.bypass_rls OR EXISTS (SELECT)", ""),
+        (
+            "password_reset_tokens",
+            "tenant_isolation",
+            "ALL",
+            "app.bypass_rls OR EXISTS (SELECT)",
+            "",
+        ),
+        ("two_factor_secrets", "tenant_isolation", "ALL", "app.bypass_rls OR EXISTS (SELECT)", ""),
+        (
+            "two_factor_recovery_codes",
+            "tenant_isolation",
+            "ALL",
+            "app.bypass_rls OR EXISTS (SELECT)",
+            "",
+        ),
+        ("subscription_plans", "plan_admin_write", "ALL", "app.bypass_rls = 'on'", ""),
+        ("subscription_plans", "plan_read", "SELECT", "true", ""),
+    ]
+    fns_ok = [
+        (n, True, "search_path=public, pg_temp", "postgres", "{app_user=X/postgres}")
+        for n in (
+            "app_auth_lookup",
+            "app_refresh_lookup",
+            "app_reset_lookup",
+            "app_user_context",
+            "app_email_taken",
+            "app_school_public",
+        )
+    ]
+
+    def healthy(*overrides):
+        # Query order in verify_rls_enforced: role, owned, missing, extra,
+        # weak, stray, 6 policy sets (sorted: password_reset, refresh,
+        # schools, plans, recovery, secrets), semantics, relacl, owner, fns.
+        seq = [
+            role_ok,
+            [0],
+            [],
+            [],
+            [],
+            [],
+            tio,
+            tio,
+            tio,
+            plans_ok,
+            tio,
+            tio,
+            sem_ok,
+            ["{postgres=arwdDxt/postgres,app_user=ar/postgres}"],
+            ["postgres"],
+            fns_ok,
+        ]
+        for idx, val in overrides:
+            seq[idx] = val
+        return scripted(seq)
+
+    await rls_verify.verify_rls_enforced(healthy())  # must not raise
+    bad_role = healthy((0, [{"rolname": "postgres", "rolsuper": True, "rolbypassrls": False}]))
     with _pt.raises(RuntimeError, match="superuser"):
         await rls_verify.verify_rls_enforced(bad_role)
-    owned = scripted(
-        [[{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}], [3], [], [6]]
-    )
     with _pt.raises(RuntimeError, match="owns 3"):
-        await rls_verify.verify_rls_enforced(owned)
-    missing = scripted(
-        [
-            [{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}],
-            [0],
-            ["secrets"],
-            [6],
-        ]
-    )
+        await rls_verify.verify_rls_enforced(healthy((1, [3])))
     with _pt.raises(RuntimeError, match="secrets"):
-        await rls_verify.verify_rls_enforced(missing)
-    nofns = scripted([role_ok, [0], [], [], plans_ok, [0]])
-    with _pt.raises(RuntimeError, match="pre-auth"):
-        await rls_verify.verify_rls_enforced(nofns)
-    # L7: an extra permissive policy on a tenant table fails closed.
-    extra = scripted([role_ok, [0], [], [("students", "wide_open")], plans_ok, [6]])
+        await rls_verify.verify_rls_enforced(healthy((2, ["secrets"])))
     with _pt.raises(RuntimeError, match="wide_open"):
-        await rls_verify.verify_rls_enforced(extra)
-    # L7: drifted subscription_plans policy set fails closed.
-    drifted = scripted([role_ok, [0], [], [], ["plan_read", "oops"], [6]])
-    with _pt.raises(RuntimeError, match="drifted"):
-        await rls_verify.verify_rls_enforced(drifted)
+        await rls_verify.verify_rls_enforced(healthy((3, [("students", "wide_open")])))
+    with _pt.raises(RuntimeError, match="predicate weakened"):
+        await rls_verify.verify_rls_enforced(healthy((4, ["students"])))
+    with _pt.raises(RuntimeError, match="canary_noschool"):
+        await rls_verify.verify_rls_enforced(healthy((5, ["canary_noschool"])))
+    with _pt.raises(RuntimeError, match="expected"):
+        await rls_verify.verify_rls_enforced(healthy((9, ["plan_read", "oops"])))
+    with _pt.raises(RuntimeError, match="append-only violated"):
+        await rls_verify.verify_rls_enforced(
+            healthy((13, ["{postgres=arwdDxt/postgres,app_user=arwd/postgres}"]))
+        )
+    with _pt.raises(RuntimeError, match="pre-auth"):
+        await rls_verify.verify_rls_enforced(healthy((15, [])))
+    with _pt.raises(RuntimeError, match="PUBLIC can EXECUTE"):
+        names = [r[0] for r in fns_ok]
+        bad_acl = [(n, True, "search_path=public, pg_temp", "postgres", "") for n in names]
+        await rls_verify.verify_rls_enforced(healthy((15, bad_acl)))
     # Script entrypoint reports both outcomes.
     monkeypatch.setattr(
         rls_verify, "verify_app_connection", AsyncMock(side_effect=RuntimeError("bad"))

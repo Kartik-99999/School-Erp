@@ -8,7 +8,11 @@ could bypass tenant isolation:
     migration/owner credentials;
   * any ``school_id`` table lacks RLS or has no policy (drift: a migration
     added a table without re-running ``enable_rls.py``);
-  * the pre-auth lookup functions are missing.
+  * any policy's actual predicate doesn't enforce tenant isolation (a
+    redefined permissive ``tenant_isolation ... USING (true)`` must fail —
+    names alone are never trusted);
+  * an unexpected table without ``school_id`` ships without RLS;
+  * the pre-auth lookup functions are missing, weakened, or misconfigured.
 
 Run at startup in production (see ``app.main`` lifespan); runnable as a script
 for CI / deploy checks: ``PYTHONPATH=. ./venv/bin/python -m app.db.rls_verify``
@@ -16,6 +20,7 @@ for CI / deploy checks: ``PYTHONPATH=. ./venv/bin/python -m app.db.rls_verify``
 """
 
 import asyncio
+import re
 import sys
 
 from sqlalchemy import text
@@ -104,14 +109,22 @@ async def verify_rls_enforced(engine) -> None:
                 + ", ".join(f"{t}.{p}" for t, p in strict)
                 + " — re-run enable_rls.py to converge."
             )
-        # subscription_plans (no school_id, hence not covered above) must carry
-        # exactly the installer's pair: public read + bypass-only write.
-        plans = (
+        # Semantics, not names: a redefined `tenant_isolation ... USING (true)`
+        # would pass every check above. The stored predicate must actually
+        # reference the tenant column AND both RLS settings (fail-closed tenant
+        # match OR explicit bypass).
+        weak = (
             (
                 await conn.execute(
                     text(
-                        "SELECT policyname FROM pg_policies "
-                        "WHERE schemaname = 'public' AND tablename = 'subscription_plans' "
+                        "SELECT p.tablename FROM pg_policies p "
+                        "JOIN information_schema.columns c ON c.table_name = p.tablename "
+                        "  AND c.table_schema = 'public' AND c.column_name = 'school_id' "
+                        "WHERE p.schemaname = 'public' AND p.policyname = 'tenant_isolation' "
+                        "  AND (coalesce(p.qual, '') NOT LIKE '%school_id%' "
+                        "    OR coalesce(p.qual, '') NOT LIKE '%app.current_tenant%' "
+                        "    OR coalesce(p.qual, '') NOT LIKE '%app.bypass_rls%' "
+                        "    OR coalesce(p.with_check, '') NOT LIKE '%school_id%') "
                         "ORDER BY 1"
                     )
                 )
@@ -119,23 +132,188 @@ async def verify_rls_enforced(engine) -> None:
             .scalars()
             .all()
         )
-        if plans and sorted(plans) != ["plan_admin_write", "plan_read"]:
+        if weak:
             raise RuntimeError(
-                "RLS check FAILED: subscription_plans policies drifted "
-                f"({sorted(plans)}) — re-run enable_rls.py to converge."
+                "RLS check FAILED: tenant_isolation predicate weakened (must match "
+                "school_id to app.current_tenant or app.bypass_rls) on: "
+                + ", ".join(weak)
+                + " — re-run enable_rls.py to converge."
             )
-        fns = (
+        # Tables without school_id: only the known set may exist unguarded.
+        # Anything else (a future token/OTP-style table) must carry RLS +
+        # at least one policy, or a migration ships an open table with a
+        # green startup check. alembic_version is migration bookkeeping.
+        stray = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT t.tablename FROM pg_tables t "
+                        "JOIN pg_class pc ON pc.relname = t.tablename "
+                        "JOIN pg_namespace pn ON pn.oid = pc.relnamespace "
+                        "  AND pn.nspname = 'public' "
+                        "WHERE t.schemaname = 'public' "
+                        "  AND NOT EXISTS (SELECT 1 FROM information_schema.columns c "
+                        "    WHERE c.table_schema = 'public' AND c.table_name = t.tablename "
+                        "    AND c.column_name = 'school_id') "
+                        "  AND (NOT pc.relrowsecurity OR NOT EXISTS "
+                        "    (SELECT 1 FROM pg_policies p "
+                        "     WHERE p.schemaname = 'public' AND p.tablename = t.tablename)) "
+                        "ORDER BY 1"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        stray = [t for t in stray if t != "alembic_version"]
+        if stray:
+            raise RuntimeError(
+                "RLS check FAILED: tables without school_id and without RLS: "
+                + ", ".join(stray)
+                + " — add tenant scoping or an explicit exception in enable_rls.py."
+            )
+        # The known non-school tables must carry exactly their installer policy
+        # sets (unconditional — an empty set means the policies were dropped).
+        expected_sets = {
+            "schools": ["tenant_isolation"],
+            "refresh_tokens": ["tenant_isolation"],
+            "password_reset_tokens": ["tenant_isolation"],
+            "two_factor_secrets": ["tenant_isolation"],
+            "two_factor_recovery_codes": ["tenant_isolation"],
+            "subscription_plans": ["plan_admin_write", "plan_read"],
+        }
+        for table, want in sorted(expected_sets.items()):
+            got = (
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT policyname FROM pg_policies "
+                            "WHERE schemaname = 'public' AND tablename = :t ORDER BY 1"
+                        ),
+                        {"t": table},
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if sorted(got) != want:
+                raise RuntimeError(
+                    f"RLS check FAILED: {table} policies are {sorted(got)}, "
+                    f"expected {want} — re-run enable_rls.py to converge."
+                )
+        # Special-table predicate semantics: schools must match on id-to-tenant,
+        # token tables on owner-tenant, plans read must stay open and plans
+        # write bypass-only.
+        sem = (
             await conn.execute(
                 text(
-                    "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                    "WHERE n.nspname = 'public' AND p.proname LIKE 'app_%'"
+                    "SELECT tablename, policyname, cmd, coalesce(qual, ''), "
+                    "coalesce(with_check, '') FROM pg_policies "
+                    "WHERE schemaname = 'public' AND ("
+                    " (tablename = 'schools') "
+                    " OR (tablename IN ('refresh_tokens', 'password_reset_tokens', "
+                    "  'two_factor_secrets', 'two_factor_recovery_codes')) "
+                    " OR (tablename = 'subscription_plans'))"
+                )
+            )
+        ).all()
+        for table, policy, cmd, qual, check in sem:
+            ok = (
+                table == "schools"
+                and "app.current_tenant" in qual
+                and "app.bypass_rls" in qual
+                or table
+                in (
+                    "refresh_tokens",
+                    "password_reset_tokens",
+                    "two_factor_secrets",
+                    "two_factor_recovery_codes",
+                )
+                and "app.bypass_rls" in qual
+                and "EXISTS" in qual
+                or table == "subscription_plans"
+                and (
+                    (policy == "plan_read" and cmd == "SELECT" and qual == "true")
+                    or (policy == "plan_admin_write" and "app.bypass_rls" in qual)
+                )
+            )
+            if not ok:
+                raise RuntimeError(
+                    f"RLS check FAILED: {table}.{policy} predicate weakened "
+                    f"(qual={qual[:80]!r}) — re-run enable_rls.py to converge."
+                )
+        # audit_logs append-only: no non-owner role may hold UPDATE/DELETE.
+        # Parsed from the ACL (role-name agnostic), so drift fails loudly.
+        relacl = (
+            await conn.execute(
+                text("SELECT relacl::text FROM pg_class WHERE relname = 'audit_logs'")
+            )
+        ).scalar() or ""
+        owner = (
+            await conn.execute(
+                text(
+                    "SELECT tableowner FROM pg_tables "
+                    "WHERE schemaname = 'public' AND tablename = 'audit_logs'"
                 )
             )
         ).scalar()
-        if not fns:
-            raise RuntimeError(
-                "RLS check FAILED: no app_* pre-auth lookup functions found — " "run enable_rls.py."
+        for entry in relacl.strip("{}").split(","):
+            who, _, privs = entry.partition("=")
+            privs = privs.split("/")[0]
+            if who != owner and ("w" in privs or "d" in privs):
+                raise RuntimeError(
+                    f"RLS check FAILED: audit_logs grants UPDATE/DELETE to {who!r} "
+                    f"({relacl}) — append-only violated. Re-run enable_rls.py."
+                )
+        # Pre-auth functions: exact names, SECURITY DEFINER, pinned search_path,
+        # no PUBLIC execute, and not owned by the calling (app) role — a dummy
+        # count would pass any one of these drifting.
+        want_fns = {
+            "app_auth_lookup",
+            "app_refresh_lookup",
+            "app_reset_lookup",
+            "app_user_context",
+            "app_email_taken",
+            "app_school_public",
+        }
+        fns = (
+            await conn.execute(
+                text(
+                    "SELECT p.proname, p.prosecdef, "
+                    "  coalesce(p.proconfig::text, ''), "
+                    "  pg_get_userbyid(p.proowner), "
+                    "  coalesce(p.proacl::text, '') "
+                    "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                    "WHERE n.nspname = 'public' AND p.proname LIKE 'app_%'"
+                )
             )
+        ).all()
+        got_names = {r[0] for r in fns}
+        if got_names != want_fns:
+            raise RuntimeError(
+                f"RLS check FAILED: pre-auth functions are {sorted(got_names)}, "
+                f"expected {sorted(want_fns)} — re-run enable_rls.py."
+            )
+        is_super = bool(role["rolsuper"])
+        for name, secdef, proconfig, fnowner, acl in fns:
+            problems = []
+            if not secdef:
+                problems.append("not SECURITY DEFINER")
+            if "search_path=public, pg_temp" not in proconfig:
+                problems.append(f"search_path drift ({proconfig!r})")
+            if acl == "" or re.search(r"[{,]=X/", acl):
+                # Empty ACL = PG default = PUBLIC has EXECUTE; otherwise an
+                # entry with an EMPTY grantee (=X/...) means PUBLIC. A named
+                # grant (role=X/...) is fine.
+                problems.append("PUBLIC can EXECUTE")
+            if not is_super and fnowner == role["rolname"]:
+                problems.append(f"owned by app role {fnowner!r} (must be migration owner)")
+            if problems:
+                raise RuntimeError(
+                    f"RLS check FAILED: function public.{name}: "
+                    + "; ".join(problems)
+                    + " — re-run enable_rls.py."
+                )
 
 
 async def verify_app_connection() -> None:

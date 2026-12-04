@@ -173,7 +173,8 @@ def _mock_client(
     )
     client.order.fetch = MagicMock(return_value={"id": "order_x", "notes": notes})
     client.payment.fetch = MagicMock(
-        return_value={"status": payment_status, "amount": payment_amount}
+        # Real payment.fetch always includes order_id (S01-PAY-F7 binding).
+        return_value={"status": payment_status, "amount": payment_amount, "order_id": "order_x"}
     )
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda key_id, key_secret: client)
     monkeypatch.setattr("app.services.payments.get_client", lambda key_id, key_secret: client)
