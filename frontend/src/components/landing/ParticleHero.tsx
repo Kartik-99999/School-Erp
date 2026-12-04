@@ -20,6 +20,26 @@ function usePrefersReducedMotion(): boolean {
 // Self-hosted via @fontsource-variable/bricolage-grotesque (imported in app/layout.tsx).
 const WORDMARK_FONT = "800 240px 'Bricolage Grotesque Variable', system-ui, sans-serif";
 
+// Static backdrop shown when WebGL is unavailable (see useWebGLAvailable +
+// the context-lost listener below): same void background + gold glow + brand
+// wordmark, so the hero degrades to a readable still instead of an empty
+// black layer. NOTE: this must be rendered INSTEAD of the Canvas — R3F's
+// `fallback` prop only sets native <canvas> children, which browsers never
+// display, so it cannot carry a WebGL-failure still.
+export function HeroFallback() {
+  return (
+    <div
+      data-testid="hero-fallback"
+      className="flex h-full w-full items-center justify-center bg-void"
+      style={{ background: "radial-gradient(60% 50% at 50% 42%, rgba(233,200,121,0.14), rgba(10,10,11,0) 70%), #0A0A0B" }}
+    >
+      <span className="font-display text-6xl font-extrabold tracking-tight text-warm md:text-7xl">
+        Erpcore
+      </span>
+    </div>
+  );
+}
+
 function buildSprite() {
   const s = 64;
   const cv = document.createElement("canvas");
@@ -82,6 +102,11 @@ function Particles({ reduced }: { reduced: boolean }) {
     }
     return { positions, targets, starts, seeds, count, sprite: buildSprite() };
   }, []);
+  // R3F auto-disposes attached geometries on unmount, but the canvas texture
+  // is referenced, not attached — release it explicitly.
+  useEffect(() => {
+    return () => sprite.dispose();
+  }, [sprite]);
 
   // Track the cursor globally — the canvas sits behind the content layer, so it never
   // receives its own pointer events. Init far off-screen so there's no hole until you move.
@@ -176,6 +201,9 @@ function AmbientDust({ reduced }: { reduced: boolean }) {
     }
     return { positions, vel, count, sprite: buildSprite() };
   }, []);
+  useEffect(() => {
+    return () => sprite.dispose();
+  }, [sprite]);
   const settled = useRef(false);
   useFrame((state) => {
     // Reduced motion: render the initial drift field once, then freeze.
@@ -207,11 +235,30 @@ function AmbientDust({ reduced }: { reduced: boolean }) {
   );
 }
 
+// Probe once: GPU-blocklisted browsers (or --disable-webgl) get the static
+// fallback instead of mounting a Canvas whose context can never exist.
+function useWebGLAvailable(): boolean | null {
+  const [ok, setOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    try {
+      const cv = document.createElement("canvas");
+      setOk(!!(cv.getContext("webgl2") || cv.getContext("webgl")));
+    } catch {
+      setOk(false);
+    }
+  }, []);
+  return ok;
+}
+
 export default function ParticleHero() {
   // The wordmark is sampled from canvas text once, so wait for the brand font first —
   // otherwise the particles settle into a system-font "Erpcore". Give up after 2.5s.
   const [fontReady, setFontReady] = useState(false);
   const reduced = usePrefersReducedMotion();
+  const webgl = useWebGLAvailable();
+  // A live context can still die later (driver reset, tab pressure) — drop to
+  // the still instead of freezing on a dead black canvas.
+  const [contextLost, setContextLost] = useState(false);
   // Pause the render loop while the hero is scrolled out of view: same
   // visuals, zero GPU when nobody can see it.
   const wrapRef = useRef<HTMLDivElement>(null!);
@@ -232,15 +279,31 @@ export default function ParticleHero() {
     const t = window.setTimeout(go, 2500);
     return () => { done = true; window.clearTimeout(t); };
   }, []);
+  if (webgl === false || contextLost) {
+    return (
+      <div ref={wrapRef} style={{ width: "100%", height: "100%" }}>
+        <HeroFallback />
+      </div>
+    );
+  }
   return (
     <div ref={wrapRef} style={{ width: "100%", height: "100%" }}>
       <Canvas
         flat
         dpr={[1, 2]}
         frameloop={reduced || !visible ? "demand" : "always"}
-        gl={{ antialias: true, alpha: true }}
+        // No MSAA on the default framebuffer: EffectComposer renders into its
+        // own multisampled target (8x), so context antialiasing only wastes
+        // memory with zero visual effect.
+        gl={{ antialias: false, alpha: true, powerPreference: "high-performance" }}
         camera={{ position: [0, 0, 9], fov: 42 }}
         style={{ width: "100%", height: "100%" }}
+        onCreated={({ gl }) => {
+          gl.domElement.addEventListener("webglcontextlost", (e) => {
+            e.preventDefault();
+            setContextLost(true);
+          });
+        }}
       >
         {fontReady && <Particles reduced={reduced} />}
         <AmbientDust reduced={reduced} />
