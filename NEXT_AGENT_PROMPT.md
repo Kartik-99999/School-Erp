@@ -1,53 +1,40 @@
-# NEXT_AGENT_PROMPT.md — continue the ERPCore production-engineering mission
+# NEXT_AGENT_PROMPT.md — Mission 2 is COMPLETE; shepherd the landing
 
-You are continuing the autonomous production-engineering mission for ERPCore
-(multi-tenant school ERP, https://github.com/Kartik-99999/School-Erp).
-Read `AGENT_HANDOFF.md` and `IMPLEMENTATION_TRACKER.md` first — do not redo
-completed research or re-verify green gates without cause.
+Mission 2 (S00–S20, `ERPCore_SECURITY_MISSION_2.md`) is fully implemented on
+`mission/security-assurance-v2` with consolidated PR
+[#25](https://github.com/Kartik-99999/School-Erp/pull/25) → `main` open.
+Read `AGENT_HANDOFF.md` + `SECURITY_MISSION_TRACKER.md` first — do not redo
+completed work or re-verify green gates without cause.
 
 ## State
 
-Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `c9687b8`, all pushed (CI running on G11 at
-handoff — confirm: `gh run list --branch mission/phase3-backend`), suite
-254/254 + frontend 17/17 vitest + tsc + build + 3/3 landing e2e + mobile
-17/17 vitest green, PRs #4–#8 open awaiting OWNER review (you cannot
-self-approve; never force-push). Goals done: Phase 0, G01–G12, G14–G22
-except G13-rest (G13 partial incl. offline batch + deep links; device
-builds need EAS/device).
+Worktree `/Users/kartikbhardwaj/School-Erp-fix`, all pushed. Final evidence:
+backend 386/386 (junit), gates clean, FE 31/31 + build, mobile 19/19,
+e2e 7/7, RLS green, head 0011, no unresolved critical/high
+(`SECURITY_FINDINGS.md`).
 
-## Your task
+## Your task (in order)
 
-Pick the next goal in this order and execute it fully (inspect → implement →
-test → verify → commit → push → update tracker):
-
-1. Confirm CI green on `c9687b8`, then write the final delivery
-   report (mission §17): per-goal classifications, test counts (254
-   backend + 17 frontend + 17 mobile + 3 landing e2e), CI results,
-   commits/PRs, rating, blockers. Only G13 device builds (needs
-   EAS/device) and owner PR reviews remain.
-2. Optional follow-ups (do NOT start unasked): more queue consumers
-   in `app/worker/jobs.py` (CSV import, register/report PDFs),
-   G13 device validation with EAS access.
-3. **G10-continued** (alternative): extract the next service module
-   (admissions or exams) following the proven pattern in
-   `app/services/payments.py` + `app/services/students.py`; keep all 237
-   tests green with zero behavior change.
-4. Do NOT start G11 in this session unless explicitly instructed —
-   it needs a fresh session with infra verification.
+1. Confirm CI green on PR #25 (`gh pr checks 25`); fix only genuine
+   regressions attributable to this branch — never weaken a gate or a test
+   to get green.
+2. Nudge the OWNER for review + merge (you cannot self-approve; never
+   force-push). After merge, verify `main` CI once.
+3. Shepherd staging via `docs/RELEASE_CHECKLIST.md` up to — but never past —
+   the OWNER items (live Razorpay test-mode, DNS/TLS, `DEPLOY_ENABLED`).
+   No production deploys, migrations, or infra changes without explicit
+   owner authorization.
+4. Optional follow-ups (do NOT start unasked): CSP nonce upgrade (M2-S18-C1),
+   native mobile builds + Hermes (needs SDKs), consent/retention automation
+   (PRIVACY.md §4).
 
 ## Standing rules
 
 - Implementation over discussion; evidence over assumptions; never fabricate
   results; never weaken security for green tests; never touch production.
-- Verify with `/tmp/verify312/bin/python -m pytest backend/tests` and
-  `ruff/black/isort --check` on `alembic app tests *.py` before every push.
-- Conventional commits on focused branches; push regularly; extend PR #8's
-  branch or stack a new one — ask the owner before opening new PRs only if
-  the stack gets confusing.
-- Gotchas: tool output rendering mangles JSON key case (`detail` shows as
-  `Detail`) — trust hexdump/in-test asserts. Alembic revisions must shell
-  out for DB work (async env). Coverage needs the greenlet config already
-  in `backend/pyproject.toml`.
+- Synthetic data only; disposable DBs for drills; drop them after.
+- Conventional commits; push regularly; keep the single-PR shape (no stacks).
+- Gotchas: TESTING.md e2e env note; shared-DB sweep leftovers vs the queue
+  test; standalone CWD quirk — all in AGENT_HANDOFF.md §5.
 - If you run long, checkpoint: push everything, update `AGENT_HANDOFF.md`
-  (new SHA, runs, test counts) and this file, then report.
+  (new SHA, runs, counts) and this file, then report.

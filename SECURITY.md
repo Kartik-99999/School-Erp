@@ -43,16 +43,56 @@ availability is welcome.
 - **Authentication** — JWT (RS256, asymmetric) issued on login, with
   purpose/issuer/audience claims and live session validation (deactivation,
   role/school change, password reset invalidate outstanding tokens); atomic
-  refresh-token rotation with reuse detection; passwords hashed with bcrypt
-  under a central policy. Optional **two-factor authentication** (TOTP +
-  recovery codes); `REQUIRE_ADMIN_MFA` can mandate it for admin roles.
+  refresh-token rotation with reuse detection and a 30-day family cap;
+  passwords hashed with **Argon2id** (RFC 9106; legacy bcrypt verifies during
+  transparent upgrade). **Two-factor authentication** (TOTP + single-use
+  recovery codes, replay-guarded) is **required for admin roles in
+  production** (`REQUIRE_ADMIN_MFA=true`); first logins enroll via a
+  single-purpose setup ticket, never via a token exchange.
 - **Authorization** — role-based access control across six roles (Super Admin,
-  School Admin, Teacher, Student, Parent, Accountant), enforced per endpoint.
-- **Transport** — HTTPS everywhere; wildcard TLS terminated at Caddy; secure,
-  proxy-aware session cookies.
-- **Secrets** — never committed. Production secrets live outside the repository;
-  payment/webhook secrets are stored write-only and encrypted at rest.
-- **Audit** — sensitive actions are recorded in an append-only audit log.
+  School Admin, Teacher, Student, Parent, Accountant), enforced per endpoint;
+  the browser additionally binds each session to its tenant subdomain.
+- **Transport & browser** — HTTPS everywhere; wildcard TLS terminated at
+  Caddy; strict security headers (CSP, framing DENY, nosniff, referrer,
+  permissions-policy, production HSTS).
+- **Secrets & crypto** — never committed (gitleaks scans full history).
+  Production secrets live outside the repository; PII/bank/TOTP secrets are
+  Fernet-encrypted at rest under versioned keys with rotation; webhook
+  secrets are write-only.
+- **Payments** — exact integer-paise/Decimal math only (no floats);
+  idempotent settlement (webhook retries settle exactly once), row-locked
+  refunds, captured-only booking with currency checks.
+- **Background jobs** — at-least-once Postgres queue with idempotent effects
+  (no exactly-once claims); tenant-scoped monitoring.
+- **Audit & backup** — sensitive actions are recorded in an append-only,
+  HMAC-chained audit log; encrypted backups are restore-drilled
+  (`docs/DISASTER_RECOVERY.md`).
+
+## Operational limitations (known, accepted)
+
+- CSP `script-src` keeps `'unsafe-inline'` (Next.js App Router streams flight
+  data through inline scripts). Per-request nonces are the tracked follow-up
+  (`M2-S18-C1`); XSS defense currently rests on output encoding + the rest of
+  the baseline.
+- Mobile releases are validated by prebuild + audit + unit gates; native
+  compilation (Xcode/Android SDK) and the Hermes upgrade (needs Expo SDK 57)
+  are deferred pipeline/upgrade work, not done in this repo.
+- One approved dependency exception: dev-only `zod` via `@expo/cli`
+  (no untrusted input, expires 2027-06-04) — see
+  `scripts/audit-exceptions.json`, enforced by the CI audit gate.
+- No automated per-record retention purge yet; retention is an operator
+  procedure (`docs/PRIVACY.md` §3). No per-tenant backup excision.
+
+## Incident response (operator summary)
+
+1. Contain: rotate `SECRET_KEY`/JWT/PII keys, force global session
+   invalidation (`token_version` bump), revoke the affected credentials.
+2. Preserve: `audit_logs` is append-only — export the window before any
+   cleanup; snapshot the database.
+3. Recover: re-deploy from the last known-good SHA (rollback procedure in
+   `docs/RELEASE_CHECKLIST.md`), verify `/readyz`, re-run the restore drill.
+4. Report: notify affected schools per contract, then follow the disclosure
+   process above. Full privacy/breach notes live in `docs/PRIVACY.md`.
 
 ## Supported versions
 

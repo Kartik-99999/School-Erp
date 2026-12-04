@@ -37,7 +37,14 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S11+S13 clients: DONE (headers+binding+SDK align; FE 30/30, mobile 19/19).
 - S12 background jobs: DONE (hardened queue + 4 handlers; 376/376 green).
 - S14+S15+S16 workflows+containers+backup: DONE (gates green, drill green).
-- S17–S20: NOT STARTED.
+- S17 verification: DONE (386/386 + FE 31/31 + mobile 19/19 + e2e 7/7 +
+  prod build/smoke; hero reconciler fix; CSP dev-only eval).
+- S18 adversarial review: DONE (e2e CI gate added, 2 mutations killed,
+  scanners/exceptions re-verified; Ledger M2-S18-*).
+- S19 release readiness: DONE (13/13 evidenced, RELEASE_CHECKLIST.md,
+  PR #25 open; MFA template default fixed M2-S19-E1).
+- S20 docs/governance: DONE (this file; SECURITY/CHANGELOG/TESTING/PRIVACY;
+  handoff + next-prompt rewritten; DPDP technical mapping).
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -298,3 +305,67 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   auth; Caddy/pgbouncer reviewed solid.
 - S16: full backup drill green (counts/alembic/app-gate match);
   decrypt-validate step added to pg_backup.sh.
+
+## S17 verification (DONE)
+- Backend 386/386 (junit, 0 skipped): +5 payment-correctness (incl.
+  settled-intent idempotency), +3 payroll, +1 logout; offline
+  duplicate-reference race returns the winner (200) instead of 400.
+- Queue test hardened for the global queue (per-test assertions, no
+  global-drain assumption); ruff/black/isort clean.
+- FE 31/31 vitest, tsc clean, `next build` clean; mobile 19/19.
+- E2E 7/7 on Next 15.5.29 (landing 3, onboarding 1, security 3).
+- Landing blank page root-caused: Next 15's browser layer aliases
+  `react` to its vendored React 19 (SECRET_INTERNALS stripped),
+  crashing fiber v8's reconciler at module eval (proven via bundle
+  forensics + bisection). Fixed with a vanilla-three hero rewrite
+  (same scene math + bloom); @react-three/fiber + postprocessing
+  uninstalled; prod bundle verified reconciler-free + browser-smoked.
+- CSP: `unsafe-eval` dev-only (Next dev sourcemaps), prod asserts
+  forbid it + require HSTS; securityHeaders tests tsc-clean.
+- Onboarding `?error=Configuration` was a harness artifact (hand-run
+  dev server without NEXTAUTH_SECRET, reused by Playwright); real
+  e2e path green. Documented in TESTING.md.
+
+## S18 adversarial review (DONE)
+- Method: fresh-evidence pass over the final tree (this session has no
+  subagent runtime, so independence is by re-verification discipline
+  per spec §4-Agent-L's proviso — every claim below was re-proven,
+  none trusted from prior prose).
+- M2-S18-E1 FIXED: e2e ran locally only — new CI `e2e` job (PG +
+  migrated API + chromium + traces), YAML validated, SHAs pinned.
+- M2-S18-FP1: trivy backend/.env key is untracked dev material (no
+  committed PEM blocks; scanners consistent within scope).
+- M2-S18-R1 ACCEPTED (holds): zod exception re-verified (exact pins,
+  zero app imports, dev-only input, 2027-06-04 expiry).
+- M2-S18-C1: CSP nonce follow-up moved from code comment to governed
+  tracking (SECURITY.md limitations + S20).
+- Confirmations (re-proven): S04 verify-gates-upgrade + dummy hash +
+  async-only; mfa/mfa_setup split wired end to end; 2 fresh mutations
+  killed (TOTP replay, CSP prod); refunds row-locked + idempotent, no
+  float remnants; single alembic head 0011; RLS green; deploy
+  dormant-by-default; audit-gate/gitleaks/FE/pip clean.
+- No unresolved critical/high. Refund/offline-retry variants searched;
+  fail-visible in all paths.
+
+## S19 release readiness (DONE)
+- 13/13 items evidenced (clean venv install, fresh-chain migration on a
+  disposable DB, key fail-fast, /health + /readyz live, worker --once
+  exit 0 with a real sweep processed, MFA runbook, e2e onboarding,
+  FE prod build, mobile release gate, rollback doc; live Razorpay
+  test-mode + DNS/TLS + DEPLOY_ENABLED explicitly OWNER items).
+- M2-S19-E1 FIXED: prod `.env` template shipped
+  `REQUIRE_ADMIN_MFA=false` — now explicit `true` + comment +
+  `test_deploy_template.py` pins the invariant.
+- `docs/RELEASE_CHECKLIST.md`: pre-merge, bring-up, rollback, post-deploy.
+- Consolidated PR #25 open (mission branch → main), single PR per spec.
+
+## S20 docs + governance (DONE)
+- SECURITY.md: Argon2id, required admin MFA, headers, payments, queue,
+  backup; new Operational limitations + Incident response sections.
+- TESTING.md: true counts (386/31/19/7), .venv312 paths, gates, e2e notes.
+- CHANGELOG.md: Mission 2 entry under [Unreleased] (PR #25).
+- docs/PRIVACY.md: Argon2id row + §5 DPDP Act 2023 technical mapping
+  (informational only, no compliance claims).
+- dependabot.yml: retired the moot postprocessing major-ignore (S17).
+- Ledger path drift fixed (backend/docs/MFA_ENROLLMENT.md).
+- AGENT_HANDOFF.md + NEXT_AGENT_PROMPT.md rewritten for mission completion.

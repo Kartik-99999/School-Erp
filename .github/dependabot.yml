@@ -6,12 +6,8 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, frontend]
-    ignore:
-      # v3 needs React 19 + @react-three/fiber v9 (we ship React 18 +
-      # fiber v8); a solo major bump breaks the build. Revisit when the
-      # React 19 migration is scheduled (S03, PR #24).
-      - dependency-name: "@react-three/postprocessing"
-        update-types: ["version-update:semver-major"]
+    # (S03's @react-three/postprocessing major-ignore was retired in S17:
+    # the hero no longer uses react-three-fiber, both packages uninstalled.)
   - package-ecosystem: npm
     directory: /mobile
     schedule:
