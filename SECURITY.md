@@ -70,10 +70,11 @@ availability is welcome.
 
 ## Operational limitations (known, accepted)
 
-- CSP `script-src` keeps `'unsafe-inline'` (Next.js App Router streams flight
-  data through inline scripts). Per-request nonces are the tracked follow-up
-  (`M2-S18-C1`); XSS defense currently rests on output encoding + the rest of
-  the baseline.
+- CSP `script-src` is nonce-enforced per request (middleware-minted UUID,
+  forwarded via `x-nonce`); `style-src` keeps `'unsafe-inline'` (React
+  `style={{}}` attributes require it). All pages render dynamically —
+  static prerendering cannot carry per-request nonces (`M2-F5-G1`,
+  closes `M2-S18-C1`).
 - Mobile releases are validated by prebuild + audit + unit gates; native
   compilation (Xcode/Android SDK) and the Hermes upgrade (needs Expo SDK 57)
   are deferred pipeline/upgrade work, not done in this repo.

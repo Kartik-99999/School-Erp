@@ -1,9 +1,10 @@
-# AGENT_HANDOFF.md — Mission 2 COMPLETE (Security Assurance v2, S00–S20)
+# AGENT_HANDOFF.md — Mission 2 COMPLETE + final corrections F1–F10 DONE
 
-Checkpoint written 2026-12-04. Mission 2 fully executed on branch
-`mission/security-assurance-v2`; one consolidated PR
-[#25](https://github.com/Kartik-99999/School-Erp/pull/25) → `main` is open.
-All commits pushed. CI runs on the branch — confirm green before merge.
+Checkpoint written 2026-12-04, updated same day for the independent-audit
+corrections. All work is on `mission/security-assurance-v2`; one
+consolidated PR [#25](https://github.com/Kartik-99999/School-Erp/pull/25)
+→ `main` is open. All commits pushed. CI re-running (trivy-action v0.36.0
+upgrade needs its first green) — confirm green before merge.
 
 ## 1. Mission + result
 
@@ -17,9 +18,16 @@ from 8.8/10 toward 9.5+/10. Result: every goal DONE with evidence —
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (origin = School-Erp).
 - Branch: `mission/security-assurance-v2` (from `main @ 0ca4663`).
   HEAD: S20 docs commit (see `git log --oneline -3`). PR #25 open.
-- Suites (final, observed): backend **386/386** (junit, 0 skipped),
-  ruff/black/isort clean; frontend **31/31** + tsc + `next build`;
-  mobile **19/19** + tsc; Playwright **7/7**; RLS green; alembic head `0011`.
+- Suites (final, observed): backend **418/418** (junit, 0 skipped),
+  ruff/black/isort clean; frontend **35/35** + tsc + `next build`;
+  mobile **19/19** + tsc; Playwright **8/8**; RLS green; alembic head `0011`.
+  Total 480 (audit's 443 was the pre-corrections count).
+- Corrections F1–F10 (same branch, no new PR): trivy-action v0.36.0,
+  fail-closed audit-gate + 20 tests, canonical RLS verifier + 11 negative
+  tests, crypto boundary pin, CSP nonces + force-dynamic (prod-validated),
+  honest exception approvals, CI enforcement proof, zizmor pin, full
+  re-verification. Ledger rows M2-F1-*…M2-F8-*; owner-action comment posted
+  on PR #25 (exception sign-off + required-checks expansion).
 - Local PG `school_erp` at head 0011. Disposable drill DBs dropped.
   Dev backend (uvicorn :8000, PID varies) is long-lived — do not kill it
   for routine verification; e2e needs it.

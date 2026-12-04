@@ -52,6 +52,16 @@ unresolved critical/high).
   strips reconciler internals, which blanked the R3F page); two fewer deps.
 - 10 Dependabot PRs applied, 3 rejected with rationale; 0 open.
 
+### Final audit corrections F1–F10 (same PR)
+- Trivy-action v0.33.1 → verified v0.36.0 (GHSA-9p44 script injection);
+  GHSA-69fq supply-chain exposure ruled out with tag/pin evidence.
+- Audit gate rewritten fail-closed (20 regression tests); RLS verifier
+  moved to canonical predicates + behavioral probe (11 negative tests).
+- Crypto binding boundary documented (column-level; row/tenant rationale).
+- CSP nonces shipped; app renders dynamically; prod-validated in-browser.
+- Exception approvals corrected to pending-owner; CI enforcement proven
+  on all six jobs; zizmor engine pinned. Suites: 418 + 35 + 19 + 8.
+
 ### Added
 - Student and staff **profile photo upload** (Cloudinary-backed) on their profile pages.
 - Repository documentation: README, `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, this changelog.

@@ -359,6 +359,39 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - `docs/RELEASE_CHECKLIST.md`: pre-merge, bring-up, rollback, post-deploy.
 - Consolidated PR #25 open (mission branch → main), single PR per spec.
 
+## Final corrections F1–F10 (DONE, on PR #25 — no new branch per instructions)
+
+Independent audit confirmed 443 tests and substantial improvements, then
+listed 10 assurance defects. All resolved on `mission/security-assurance-v2`:
+
+- F1: GHSA-9p44 (trivy-action script injection, our v0.33.1 in range) →
+  upgraded to verified v0.36.0 (tag peeled, post-incident commit, inputs
+  re-checked). GHSA-69fq: NO exposure (pin equals restored legit tag;
+  engine outside compromised set). CI docker re-run with v0.36.0 pending
+  at write time — confirm green before merge (see handoff).
+- F2: audit-gate failed open on empty output/errors/unknown shapes/
+  unattributable advisories — rewrote fail-closed + 20 regression tests.
+- F3: rls_verify trusted substrings (smuggled tautologies pass) — now
+  exact canonical PG15 predicates + PG-major guard + live behavioral
+  probe; 11 disposable-DB negative tests with old-check controls.
+- F4: binding boundary pinned — column-level only (all 13 columns);
+  row/tenant non-binding assessed NOT required (arbitrary-write attacker
+  strictly dominates); rationale in crypto.py + test.
+- F5: CSP nonces shipped — per-request UUID via middleware x-nonce
+  (byte-equal in header and scripts, verified), script-src drops
+  unsafe-inline, root layout force-dynamic; 8 unit + 2 e2e tests; prod
+  bundle browser-validated (4 pages, 0 violations, signup+hero live).
+- F6: exception approval claims corrected to PENDING owner sign-off
+  (zod + trivy trio + F4 residual); evidence re-verified; review dates set.
+- F7: all six CI jobs proven to enforce (observed failures + exit codes);
+  required-set expansion requested (owner setting, PR comment).
+- F8: ToB skills (149d7b2) applied — differential review, insecure-defaults
+  sweep (9 public routes legit), variant hunts (clean), zizmor engine
+  pinned v1.33.1 (was floating).
+- F9: suites 418 + 35 + 19 + 8 = 480 green; scans clean; prod build +
+  browser smoke green; everything pushed to PR #25.
+- F10: this entry + ledger F1–F8 rows + handoff/next-prompt updates.
+
 ## S20 docs + governance (DONE)
 - SECURITY.md: Argon2id, required admin MFA, headers, payments, queue,
   backup; new Operational limitations + Incident response sections.

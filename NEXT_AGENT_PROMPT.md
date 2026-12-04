@@ -9,9 +9,10 @@ completed work or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, all pushed. Final evidence:
-backend 386/386 (junit), gates clean, FE 31/31 + build, mobile 19/19,
-e2e 7/7, RLS green, head 0011, no unresolved critical/high
-(`SECURITY_FINDINGS.md`).
+backend 418/418 (junit), gates clean, FE 35/35 + build, mobile 19/19,
+e2e 8/8, RLS green, head 0011, no unresolved critical/high
+(`SECURITY_FINDINGS.md`). Corrections F1–F10 done on the same branch;
+owner-action comment posted on PR #25.
 
 ## Your task (in order)
 
