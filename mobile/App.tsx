@@ -8,6 +8,8 @@ import { ChildProvider } from "./src/child/ChildContext";
 import RootNavigator from "./src/navigation";
 import { Loader } from "./src/ui";
 import { validateLiveConfig } from "./src/config";
+import { ConnectivityProvider } from "./src/lib/connectivity";
+import { OfflineBanner } from "./src/components/OfflineBanner";
 
 function Gate() {
   const { restoring } = useAuth();
@@ -43,13 +45,16 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <AuthProvider>
-        <ChildProvider>
-          <NavigationContainer>
-            <Gate />
-          </NavigationContainer>
-        </ChildProvider>
-      </AuthProvider>
+      <ConnectivityProvider>
+        <OfflineBanner />
+        <AuthProvider>
+          <ChildProvider>
+            <NavigationContainer>
+              <Gate />
+            </NavigationContainer>
+          </ChildProvider>
+        </AuthProvider>
+      </ConnectivityProvider>
     </SafeAreaProvider>
   );
 }
