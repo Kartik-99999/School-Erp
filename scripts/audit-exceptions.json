@@ -1,5 +1,5 @@
 {
-  "_comment": "Approved dependency-advisory exceptions (S02). The CI audit gate fails on any high/critical advisory NOT listed here, and on any expired entry. Fields per the mission spec: advisory, package, scope, justification, compensating controls, owner, expiry.",
+  "_comment": "Dependency-advisory exceptions (S02, governed G03). An entry passes a finding ONLY with explicit non-pending owner approval (approved_by + approved_at), exact advisory/package/version/scope match, and valid unexpired expiry. Pending, malformed, mismatched, or expired entries FAIL the gate. The gate can never approve; approval is a human owner act recorded here.",
   "exceptions": [
     {
       "advisory": "GHSA-mrhx-c7xc-m3w5",

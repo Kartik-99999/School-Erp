@@ -55,7 +55,21 @@ EXC = {
     "advisory": "GHSA-mrhx-c7xc-m3w5",
     "dirs": ["mobile"],
     "expires": "2099-01-01",
+    "package": "zod",
+    "installed": "3.25.76",
+    "severity": "high",
+    "scope": "test scope",
+    "justification": "test justification",
+    "compensating_controls": ["test control"],
+    "owner": "owner@example.com",
+    "approved_by": "owner@example.com",
+    "approved_at": "2026-12-04",
 }
+
+
+def _locked_lookup(package):
+    assert package == "zod"
+    return {"3.25.76"}
 
 
 def test_clean_audit_passes(gate, monkeypatch):
@@ -65,7 +79,9 @@ def test_clean_audit_passes(gate, monkeypatch):
 
 def test_approved_exception_passes(gate):
     findings = {"GHSA-mrhx-c7xc-m3w5": {"severity": "high", "packages": {"zod"}}}
-    failed, msgs = gate.evaluate(findings, [EXC], "mobile", "2026-12-04")
+    failed, msgs = gate.evaluate(
+        findings, [EXC], "mobile", "2026-12-04", installed_lookup=_locked_lookup
+    )
     assert failed is False
     assert any("PASS" in m for m in msgs)
 
@@ -187,7 +203,9 @@ def test_transitive_string_edges_attribute(gate, monkeypatch):
         "@expo/cli",
         "expo",
     }
-    failed, _ = gate.evaluate(findings, [EXC], "mobile", "2026-12-04")
+    failed, _ = gate.evaluate(
+        findings, [EXC], "mobile", "2026-12-04", installed_lookup=_locked_lookup
+    )
     assert failed is False
 
 
@@ -225,3 +243,96 @@ def test_main_returns_1_on_gate_error(gate, monkeypatch, capsys):
     )
     assert gate.main() == 1
     assert "FAIL" in capsys.readouterr().out
+
+
+def _finding():
+    return {"GHSA-mrhx-c7xc-m3w5": {"severity": "high", "packages": {"zod"}}}
+
+
+def test_pending_exception_rejected(gate):
+    """G03: an exception without owner attestation FAILS — the gate can
+    never approve by itself, no matter how complete the rest is."""
+    pend = {k: v for k, v in EXC.items() if k not in ("approved_by", "approved_at")}
+    failed, msgs = gate.evaluate(_finding(), [pend], "mobile", "2026-12-04")
+    assert failed is True
+    assert any("PENDING owner approval" in m for m in msgs)
+
+
+def test_weasel_approval_rejected(gate):
+    for weasel in ("TBD", "pending owner", "TODO sign-off", "N/A"):
+        exc = dict(EXC, approved_by=weasel)
+        failed, msgs = gate.evaluate(_finding(), [exc], "mobile", "2026-12-04")
+        assert failed is True, weasel
+        assert any("PENDING" in m for m in msgs)
+
+
+def test_package_mismatch_rejected(gate):
+    exc = dict(EXC, package="left-pad")
+    failed, msgs = gate.evaluate(_finding(), [exc], "mobile", "2026-12-04")
+    assert failed is True
+    assert any("names package" in m for m in msgs)
+
+
+def test_installed_drift_rejected(gate):
+    failed, msgs = gate.evaluate(
+        _finding(), [EXC], "mobile", "2026-12-04", installed_lookup=lambda p: {"9.9.9"}
+    )
+    assert failed is True
+    assert any("re-review drift" in m for m in msgs)
+
+
+def test_missing_lockfile_rejected(gate):
+    def boom(package):
+        raise gate.AuditGateError("cannot verify versions: lock missing")
+
+    failed, msgs = gate.evaluate(_finding(), [EXC], "mobile", "2026-12-04", installed_lookup=boom)
+    assert failed is True
+    assert any("cannot verify versions" in m for m in msgs)
+
+
+def test_installed_versions_reads_lockfile(gate, tmp_path, monkeypatch):
+    lock = tmp_path / "package-lock.json"
+    lock.write_text(
+        json.dumps(
+            {
+                "packages": {
+                    "": {},
+                    "node_modules/zod": {"version": "3.25.76"},
+                    "node_modules/expo/node_modules/zod": {"version": "3.25.70"},
+                    "node_modules/zod2": {"version": "1.0.0"},
+                }
+            }
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    assert gate.installed_versions("zod") == {"3.25.76", "3.25.70"}
+
+
+def test_schema_rejects_missing_keys(gate):
+    bad = {k: v for k, v in EXC.items() if k != "scope"}
+    with pytest.raises(gate.AuditGateError, match="missing required keys"):
+        gate._validate_exception(bad, 0)
+
+
+def test_schema_rejects_bad_dates(gate):
+    bad = dict(EXC, expires="tomorrow-ish")
+    with pytest.raises(gate.AuditGateError, match="not a valid YYYY-MM-DD"):
+        gate._validate_exception(bad, 0)
+    bad2 = dict(EXC, approved_at="12/04/2026")
+    with pytest.raises(gate.AuditGateError, match="not a valid YYYY-MM-DD"):
+        gate._validate_exception(bad2, 0)
+
+
+def test_schema_rejects_bad_types(gate):
+    bad = dict(EXC, dirs="mobile")
+    with pytest.raises(gate.AuditGateError, match="non-empty list"):
+        gate._validate_exception(bad, 0)
+    bad2 = dict(EXC, compensating_controls="none")
+    with pytest.raises(gate.AuditGateError, match="must be a list"):
+        gate._validate_exception(bad2, 0)
+    with pytest.raises(gate.AuditGateError, match="not an object"):
+        gate._validate_exception(["nope"], 3)
+
+
+def test_schema_accepts_valid_entry(gate):
+    assert gate._validate_exception(dict(EXC), 0)["advisory"] == "GHSA-mrhx-c7xc-m3w5"

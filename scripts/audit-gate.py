@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""npm audit gate (S02, hardened F2): fail on unapproved high/critical advisories.
+"""npm audit gate (S02, hardened F2, governed G03): fail on unapproved
+high/critical advisories.
 
 Runs ``npm audit --json`` in the current directory (a frontend/ or mobile-
 style package) and compares every high/critical finding against
@@ -8,10 +9,17 @@ style package) and compares every high/critical finding against
 Fail-closed: anything unexpected fails the gate — npm missing/unrunnable,
 empty output, network/registry errors, malformed JSON, unknown output
 shapes, advisories in unrecognized formats, missing expiries. Silence is
-never consent; only an explicitly approved, unexpired, in-scope exception
-passes a finding.
+never consent.
 
-Exit 0: no high/critical findings, or all are approved and unexpired.
+G03 governance: an exception passes a finding ONLY with explicit,
+non-pending owner approval (approved_by + approved_at, no weasel words),
+exact advisory/package/scope match, the reviewed installed version still
+present in package-lock.json, a valid unexpired expiry, and a schema-valid
+entry. Pending, malformed, mismatched, or expired exceptions FAIL. This
+gate cannot approve anything by itself — approval is a human owner act
+recorded in the exceptions file.
+
+Exit 0: no high/critical findings, or all covered by valid approvals.
 Exit 1: everything else (see above).
 Unused exceptions warn (stale entries should be pruned) but do not fail.
 
@@ -28,6 +36,24 @@ from pathlib import Path
 GATE_SEVERITIES = {"high", "critical"}
 ADVISORY_PREFIX = "https://github.com/advisories/"
 NPM_TIMEOUT_SECONDS = 300
+# Markers that make an approval field a non-approval (case-insensitive).
+PENDING_MARKERS = ("pending", "tbd", "todo", "xxx", "n/a", "none", "placeholder")
+REQUIRED_EXCEPTION_KEYS = {
+    "advisory",
+    "package",
+    "installed",
+    "severity",
+    "scope",
+    "justification",
+    "compensating_controls",
+    "owner",
+    "expires",
+    "dirs",
+}
+# Approval fields are OPTIONAL in the schema (a pending entry omits them)
+# but MANDATORY for a pass — absence fails as "pending", never as "malformed",
+# so the message tells the owner exactly what attestation is missing.
+OPTIONAL_APPROVAL_KEYS = ("approved_by", "approved_at")
 
 
 class AuditGateError(Exception):
@@ -42,6 +68,59 @@ def repo_root() -> Path:
     return here.parent.parent
 
 
+def _parse_date(value: str, field: str, advisory: str) -> str:
+    try:
+        datetime.date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise AuditGateError(
+            f"exception {advisory}: {field} {value!r} is not a valid YYYY-MM-DD date"
+        )
+    return value
+
+
+def _validate_exception(entry: dict, index: int) -> dict:
+    """Strict-schema check. Returns the entry unchanged; raises on anything
+    malformed. Approval *presence* is validated here; approval *meaning*
+    (non-pending) is enforced at match time so the message names the finding."""
+    if not isinstance(entry, dict):
+        raise AuditGateError(f"exceptions[{index}] is not an object")
+    missing = sorted(REQUIRED_EXCEPTION_KEYS - set(entry))
+    if missing:
+        raise AuditGateError(
+            f"exceptions[{index}] missing required keys: {', '.join(missing)}"
+        )
+    advisory = entry["advisory"]
+    for key in (
+        "advisory",
+        "package",
+        "installed",
+        "severity",
+        "scope",
+        "justification",
+        "owner",
+        "expires",
+    ):
+        if not isinstance(entry[key], str) or not entry[key].strip():
+            raise AuditGateError(
+                f"exception {advisory}: {key} must be a non-empty string"
+            )
+    if not isinstance(entry["dirs"], list) or not entry["dirs"]:
+        raise AuditGateError(f"exception {advisory}: dirs must be a non-empty list")
+    if not isinstance(entry["compensating_controls"], list):
+        raise AuditGateError(
+            f"exception {advisory}: compensating_controls must be a list"
+        )
+    _parse_date(entry["expires"], "expires", advisory)
+    for key in OPTIONAL_APPROVAL_KEYS:
+        if key in entry and (not isinstance(entry[key], str) or not entry[key].strip()):
+            raise AuditGateError(
+                f"exception {advisory}: {key} must be a non-empty string when present"
+            )
+    if "approved_at" in entry:
+        _parse_date(entry["approved_at"], "approved_at", advisory)
+    return entry
+
+
 def load_exceptions() -> list:
     path = repo_root() / "scripts" / "audit-exceptions.json"
     try:
@@ -52,7 +131,37 @@ def load_exceptions() -> list:
         raise AuditGateError(f"exceptions file is not valid JSON: {e}")
     if not isinstance(data, dict) or not isinstance(data.get("exceptions"), list):
         raise AuditGateError("exceptions file must be {exceptions: [...]}")
-    return data["exceptions"]
+    return [_validate_exception(e, i) for i, e in enumerate(data["exceptions"])]
+
+
+def _is_pending_approval(exc: dict) -> bool:
+    by, at = exc.get("approved_by"), exc.get("approved_at")
+    if not by or not at:
+        return True
+    blob = f"{by} {exc.get('owner', '')}".lower()
+    return any(m in blob for m in PENDING_MARKERS)
+
+
+def installed_versions(package: str) -> set:
+    """Every version of ``package`` pinned in this directory's lockfile.
+    Raises AuditGateError when the lockfile is missing/unreadable — version
+    drift must never silently pass."""
+    lock = Path.cwd() / "package-lock.json"
+    try:
+        data = json.loads(lock.read_text())
+    except FileNotFoundError:
+        raise AuditGateError(f"cannot verify versions: {lock} missing")
+    except json.JSONDecodeError as e:
+        raise AuditGateError(f"cannot verify versions: {lock} is not valid JSON: {e}")
+    pkgs = data.get("packages")
+    if not isinstance(pkgs, dict):
+        raise AuditGateError(f"cannot verify versions: {lock} has no packages map")
+    found = set()
+    for key, meta in pkgs.items():
+        if key == f"node_modules/{package}" or key.endswith(f"/node_modules/{package}"):
+            if isinstance(meta, dict) and meta.get("version"):
+                found.add(str(meta["version"]))
+    return found
 
 
 def run_npm_audit() -> subprocess.CompletedProcess:
@@ -131,7 +240,7 @@ def parse_audit_output(stdout: str, stderr: str) -> dict:
             url = via.get("url") or ""
             if not url.startswith(ADVISORY_PREFIX):
                 continue
-            ghsa = url[len(ADVISORY_PREFIX):]
+            ghsa = url[len(ADVISORY_PREFIX) :]
             slot = findings.setdefault(
                 ghsa, {"severity": via.get("severity"), "packages": set()}
             )
@@ -167,8 +276,15 @@ def audit_findings() -> dict:
     return parse_audit_output(proc.stdout, proc.stderr)
 
 
-def evaluate(findings: dict, exceptions: list, dirname: str, today: str) -> tuple:
-    """Pure verdict step. Returns (failed: bool, messages: list[str])."""
+def evaluate(
+    findings: dict,
+    exceptions: list,
+    dirname: str,
+    today: str,
+    installed_lookup=installed_versions,
+) -> tuple:
+    """Verdict step. Returns (failed: bool, messages: list[str]).
+    ``installed_lookup`` resolves lockfile versions (injectable for tests)."""
     by_id = {e["advisory"]: e for e in exceptions}
     messages = []
     if not findings:
@@ -188,6 +304,14 @@ def evaluate(findings: dict, exceptions: list, dirname: str, today: str) -> tupl
                     f"audit-gate: UNAPPROVED {info['severity']} {ghsa} ({pkgs}) — FAIL"
                 )
             failed = True
+        elif _is_pending_approval(exc):
+            messages.append(
+                f"audit-gate: exception {ghsa} is PENDING owner approval "
+                f"(approved_by={exc.get('approved_by')!r}) — FAIL. A human "
+                f"owner must attest in {repo_root() / 'scripts' / 'audit-exceptions.json'}; "
+                f"this gate can never approve."
+            )
+            failed = True
         elif exc.get("expires", "") < today:
             messages.append(
                 f"audit-gate: EXPIRED exception {ghsa} "
@@ -200,11 +324,32 @@ def evaluate(findings: dict, exceptions: list, dirname: str, today: str) -> tupl
                 f"not '{dirname}' — FAIL"
             )
             failed = True
-        else:
+        elif exc["package"] not in info["packages"]:
             messages.append(
-                f"audit-gate: approved {ghsa} ({pkgs}), "
-                f"expires {exc['expires']} — ok"
+                f"audit-gate: exception {ghsa} names package {exc['package']!r} "
+                f"but the finding covers ({pkgs}) — FAIL"
             )
+            failed = True
+        else:
+            try:
+                pinned = installed_lookup(exc["package"])
+            except AuditGateError as e:
+                messages.append(f"audit-gate: {e} — FAIL")
+                failed = True
+                continue
+            if exc["installed"] not in pinned:
+                messages.append(
+                    f"audit-gate: exception {ghsa} reviewed {exc['package']} "
+                    f"@{exc['installed']} but the lockfile pins "
+                    f"{sorted(pinned) or 'nothing'} — FAIL (re-review drift)"
+                )
+                failed = True
+            else:
+                messages.append(
+                    f"audit-gate: approved {ghsa} ({pkgs} @{exc['installed']}) "
+                    f"by {exc['approved_by']} {exc['approved_at']}, "
+                    f"expires {exc['expires']} — ok"
+                )
     for ghsa in sorted(set(by_id) - set(findings)):
         messages.append(
             f"audit-gate: note: exception {ghsa} matches no current finding (prune me)"
