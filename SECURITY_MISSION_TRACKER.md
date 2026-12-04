@@ -43,3 +43,9 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - Suite: 259/259 green.
 - Queued for verification: auth F2-F13, payments F1-F10, crypto H1-H3/M1-M11,
   RLS F2-F5.
+
+## S01 batch 2
+- FIXED M2-S01-AUTH-F2 (role change absorbed by refresh; deactivation
+  resurrectable) via Alembic 0005 trigger (tv bump + refresh revoke);
+  verified up/down on disposable DB + behavior test; local DB at head 0005.
+- Suite: 261/261 green.

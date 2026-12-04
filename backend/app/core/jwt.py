@@ -69,8 +69,9 @@ def create_access_token(
             "purpose": PURPOSE_ACCESS,
             "role": role,
             "school_id": str(school_id) if school_id else None,
-            # Session generation: bumped on password change/reset, role change,
-            # and deactivation so outstanding tokens die immediately.
+            # Session generation: bumped on password change/reset (app code),
+            # role/school change, and deactivation (DB trigger 0005, so even
+            # direct operator changes kill outstanding tokens immediately).
             "tv": int(token_version),
         }
     )

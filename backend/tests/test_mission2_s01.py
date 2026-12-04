@@ -73,9 +73,94 @@ async def admin_no_totp(owner_session):
     await s.execute(text("DELETE FROM audit_logs WHERE actor_email = :e"), {"e": email})
     await s.execute(text("DELETE FROM two_factor_secrets WHERE user_id = :i"), {"i": user.id})
     await s.execute(text("DELETE FROM users WHERE id = :i"), {"i": user.id})
-    await s.execute(text("DELETE FROM roles WHERE id = :r"), {"r": role.id})
+    await s.execute(text("DELETE FROM roles WHERE school_id = :s"), {"s": school.id})
     await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": school.id})
     await s.commit()
+
+
+async def test_role_change_kills_refresh_sessions(admin_no_totp):
+    """S01 auth-F2 attack A: after a role change, the old refresh token must
+    NOT mint new access tokens (the DB trigger revokes the family)."""
+    from app.db.session import engine as app_engine
+
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            r = await ac.post(
+                f"{API}/auth/login",
+                data={"username": admin_no_totp["email"], "password": admin_no_totp["password"]},
+            )
+            assert r.status_code == 200, r.text
+            refresh = r.json()["refresh_token"]
+            # Operator re-roles the account directly in the DB.
+            eng = create_async_engine(settings.async_database_uri)
+            try:
+                async with eng.begin() as c:
+                    rid = (
+                        await c.execute(
+                            text(
+                                "INSERT INTO roles (school_id, name) VALUES (:s, 'Teacher') RETURNING id"
+                            ),
+                            {"s": str(admin_no_totp["sid"])},
+                        )
+                    ).scalar()
+                    await c.execute(
+                        text("UPDATE users SET role_id = :r WHERE id = :u"),
+                        {"r": str(rid), "u": str(admin_no_totp["uid"])},
+                    )
+            finally:
+                await eng.dispose()
+            r = await ac.post(f"{API}/auth/refresh", json={"refresh_token": refresh})
+            assert r.status_code == 401, r.text
+    finally:
+        await app_engine.dispose()
+
+
+async def test_deactivate_reactivate_does_not_resurrect_sessions(admin_no_totp):
+    """S01 auth-F2 attack B: suspend-investigate-reactivate must NOT resurrect
+    pre-suspension access or refresh tokens."""
+    from app.db.session import engine as app_engine
+
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            r = await ac.post(
+                f"{API}/auth/login",
+                data={"username": admin_no_totp["email"], "password": admin_no_totp["password"]},
+            )
+            assert r.status_code == 200, r.text
+            access, refresh = r.json()["access_token"], r.json()["refresh_token"]
+            h = {"Authorization": f"Bearer {access}"}
+            assert (await ac.get(f"{API}/academic-years/", headers=h)).status_code == 200
+            eng = create_async_engine(settings.async_database_uri)
+            try:
+                async with eng.begin() as c:
+                    await c.execute(
+                        text("UPDATE users SET is_active = FALSE WHERE id = :u"),
+                        {"u": str(admin_no_totp["uid"])},
+                    )
+            finally:
+                await eng.dispose()
+            assert (await ac.get(f"{API}/academic-years/", headers=h)).status_code == 401
+            assert (
+                await ac.post(f"{API}/auth/refresh", json={"refresh_token": refresh})
+            ).status_code == 401
+            # Reactivate: the old tokens must STAY dead.
+            eng = create_async_engine(settings.async_database_uri)
+            try:
+                async with eng.begin() as c:
+                    await c.execute(
+                        text("UPDATE users SET is_active = TRUE WHERE id = :u"),
+                        {"u": str(admin_no_totp["uid"])},
+                    )
+            finally:
+                await eng.dispose()
+            assert (await ac.get(f"{API}/academic-years/", headers=h)).status_code == 401
+            assert (
+                await ac.post(f"{API}/auth/refresh", json={"refresh_token": refresh})
+            ).status_code == 401
+    finally:
+        await app_engine.dispose()
 
 
 async def test_setup_ticket_cannot_verify_to_full_tokens(admin_no_totp, monkeypatch):
