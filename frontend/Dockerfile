@@ -29,6 +29,11 @@ RUN npm run build
 
 # ---- runner: minimal runtime from the standalone output ----
 FROM node:24-alpine AS runner
+# Upgrade so base-image CVEs with published Alpine fixes land (S15), then drop
+# the npm toolchain (build-only; its bundled tar carries HIGH CVEs and the
+# standalone server never invokes it).
+RUN apk update && apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1

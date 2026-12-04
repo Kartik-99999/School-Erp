@@ -32,6 +32,11 @@ echo "[$(date -u +%FT%TZ)] encrypting ..."
 openssl enc -aes-256-cbc -pbkdf2 -salt \
   -in "$TMP/$FILE" -out "$TMP/$FILE.enc" -pass "pass:$BACKUP_ENCRYPTION_PASSPHRASE"
 
+echo "[$(date -u +%FT%TZ)] verifying the encrypted artifact restores ..."
+openssl enc -d -aes-256-cbc -pbkdf2 -in "$TMP/$FILE.enc" -pass "pass:$BACKUP_ENCRYPTION_PASSPHRASE" \
+  | pg_restore --list - > /dev/null
+echo "[$(date -u +%FT%TZ)] artifact valid (decrypts + parses as a pg archive)"
+
 echo "[$(date -u +%FT%TZ)] uploading to $BACKUP_RCLONE_REMOTE ..."
 rclone copy "$TMP/$FILE.enc" "$BACKUP_RCLONE_REMOTE/"
 

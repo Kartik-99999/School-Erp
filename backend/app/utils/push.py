@@ -29,8 +29,7 @@ def send_expo_push(tokens, title: str, body: str, data: dict = None) -> None:
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
-        # nosec B310 - URL is the fixed https Expo endpoint (module constant above)
-        urllib.request.urlopen(req, timeout=5)
+        urllib.request.urlopen(req, timeout=5)  # nosec B310 - fixed https Expo endpoint
     except Exception:
         logger.warning("Expo push send failed", exc_info=True)
 

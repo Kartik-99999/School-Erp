@@ -36,7 +36,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S10 financial invariants: DONE (Money type + hypothesis + sweeps; 363/363 green).
 - S11+S13 clients: DONE (headers+binding+SDK align; FE 30/30, mobile 19/19).
 - S12 background jobs: DONE (hardened queue + 4 handlers; 376/376 green).
-- S14–S20: NOT STARTED.
+- S14+S15+S16 workflows+containers+backup: DONE (gates green, drill green).
+- S17–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -285,3 +286,15 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   lines for the deploy runbook (S15/S20); CLI smoke-tested.
 - No exactly-once claims: at-least-once + idempotent effects everywhere.
 - Suite: 376/376 green (13 new S12).
+
+## S14+S15+S16 workflows + containers + backup (DONE)
+- S14: 13 actions SHA-pinned; default-deny permissions; persist-creds
+  off; security job (gitleaks+bandit+semgrep+zizmor); trivy gates +
+  SBOM; deploy input validation + env-passing; zizmor 25 -> 0
+  unreviewed (3 residuals documented in-file). Bandit 0 med+ (2 nosec
+  fixed/justified), semgrep 0, gitleaks 0 (1 FP allowlisted).
+- S15: image CVEs fixed (backend 7, frontend 26 -> 0 fixable, gates
+  green on real local builds); SHA image tags; resource limits; redis
+  auth; Caddy/pgbouncer reviewed solid.
+- S16: full backup drill green (counts/alembic/app-gate match);
+  decrypt-validate step added to pg_backup.sh.

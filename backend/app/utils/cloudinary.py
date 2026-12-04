@@ -71,7 +71,8 @@ def _svg_ok(content: bytes) -> bool:
     try:
         if b"<!entity" in content.lower():
             return False
-        root = ET.fromstring(content.strip()[: 1024 * 1024])
+        # Entity declarations pre-rejected above; plain elements only here.
+        root = ET.fromstring(content.strip()[: 1024 * 1024])  # nosec B314
         return root.tag == "svg" or root.tag.endswith("}svg")
     except Exception:
         return False

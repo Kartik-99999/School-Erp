@@ -64,6 +64,15 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S12-Q1 | Unbounded queue inputs | Medium | High | FIXED | enqueue accepted any kind/attempts/payload size (queue-as-filestore, retry storms). Now: kind allowlist-shape, 1..20 attempts, 64KB payload cap (2MB for csv_import), 1..128 idempotency keys; guard tests |
 | M2-S12-R1 | Retention never ran | Low | High | FIXED | purge_old existed but was never invoked (terminal jobs accumulate forever). Worker `--purge N` CLI for cron + test |
 | M2-S12-P1 | Payslip period injection | Low | High | FIXED | month/year prompt strings flowed unvalidated into filenames + PDF text. Shared _clean_month_year (1-12/full names, 4-digit years) at endpoint + handler; tests |
+| M2-S14-A1 | Unpinned actions (13) | High | High | FIXED | All third-party actions floated on tags. Pinned to SHAs with version comments; zizmor 25 → 0 unreviewed |
+| M2-S14-A2 | Excessive workflow perms | Medium | High | FIXED | Default-permissive tokens on all jobs. Top-level deny + minimal per-job grants; Dependabot reachability analyzed (no prod secrets in CI) |
+| M2-S14-A3 | Missing CI sec gates | Medium | High | FIXED | New security job (gitleaks + bandit + semgrep + zizmor gate), trivy image gates, SPDX SBOM artifact |
+| M2-S14-A4 | Deploy template expansion | Low | High | FIXED | SHA/flag expanded inside the SSH script (charset-safe but scanner-flagged). Restructured to validated env-passing; closed-alphabet pre-check |
+| M2-S15-C1 | Fixable image CVEs | High | High | FIXED | Backend 7 + frontend 26 fixable HIGH/CRITICAL in shipped images (apt/apk upgrades, setuptools, npm strip). Trivy --ignore-unfixed gate now green on real builds; .trivyignore documents the 1 scanner artifact |
+| M2-S15-C2 | Mutable image tags | Medium | High | FIXED | `:latest` deploys. SHA-pinned image tags (DEPLOY_SHA with local fallback) |
+| M2-S15-C3 | No container limits | Low | High | FIXED | No memory/CPU bounds anywhere. Per-service mem_limit/cpus; compose validated |
+| M2-S15-C4 | Redis unauthenticated | Medium | High | FIXED | requirepass + URL-embedded auth + fail-fast .env template entry |
+| M2-S16-B1 | Backups never verified | High | High | FIXED | Encrypted dumps existed but no restore was ever proven. Full drill on disposable DBs (dump→encrypt→validate→restore→counts+alembic+app-gate all match); decrypt-validate step added to pg_backup.sh |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).

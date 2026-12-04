@@ -1,0 +1,10 @@
+# Trivy ignore file (S15): the CI container gate fails on fixable
+# HIGH/CRITICAL findings except those listed here. Each entry is a reviewed
+# false positive with evidence — do not extend without the same rigor.
+
+# CVE-2025-47273 (setuptools <78.1.1): trivy attributes setuptools@70.3.0 to
+# a lower image layer, but ground truth inside the built backend image is
+# setuptools 84.2.1 only (`pip list`, site-packages inspection, and trivy's
+# own --list-all-pkgs agree; no 70.3.0 files exist anywhere). The base image
+# layer's removed copy is a scanner-layer artifact, not installed software.
+CVE-2025-47273

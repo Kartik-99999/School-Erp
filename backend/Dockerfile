@@ -8,7 +8,9 @@ FROM python:3.12-slim-bookworm
 # WeasyPrint (PDF receipts / report cards) renders via Pango/cairo/gdk-pixbuf at runtime.
 # Without these the app still boots (WeasyPrint is imported lazily and fails closed -> PDF
 # endpoints 503); install them so PDFs work. Names are for Debian 12 (bookworm).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Upgrade first so base-image CVEs with published backports land (S15);
+# install WeasyPrint's runtime libs after (Pango/cairo names are bookworm's).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
         libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 \
         libffi8 shared-mime-info fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
@@ -22,7 +24,7 @@ WORKDIR /app
 
 # Dependencies first (layer cache). Paths are backend/* because the context is the repo root.
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --upgrade pip setuptools && pip install -r requirements.txt
 
 # Application code + DB bring-up assets (schema.sql lives at db/).
 COPY backend/ ./

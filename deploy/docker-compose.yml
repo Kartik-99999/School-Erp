@@ -5,6 +5,8 @@ name: school-erp
 
 services:
   caddy:
+    mem_limit: 128m
+    cpus: 0.25
     build:
       context: .
       dockerfile: Dockerfile.caddy
@@ -32,6 +34,9 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
         NEXT_PUBLIC_BASE_DOMAIN: ${NEXT_PUBLIC_BASE_DOMAIN}
+    image: school-erp-frontend:${DEPLOY_SHA:-latest}
+    mem_limit: 512m
+    cpus: 0.5
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -51,8 +56,10 @@ services:
     build:
       context: ..
       dockerfile: backend/Dockerfile
-    image: school-erp-backend:latest
+    image: school-erp-backend:${DEPLOY_SHA:-latest}
     restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
     # Secrets + integration creds + DB creds come from .env; topology is pinned here.
     env_file: .env
     environment:
@@ -60,7 +67,7 @@ services:
       POSTGRES_PORT: "6432"
       DB_PGBOUNCER: "true"
       DB_SSL_REQUIRE: "false" # internal Docker network; TLS is terminated at Caddy
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
     expose:
       - "8000"
     healthcheck:
@@ -85,18 +92,20 @@ services:
   # pooling). No ports: polled work only, one replica is enough at this
   # workload — add replicas if /jobs/stats shows a growing backlog.
   worker:
-    image: school-erp-backend:latest
+    image: school-erp-backend:${DEPLOY_SHA:-latest}
     build:
       context: ..
       dockerfile: backend/Dockerfile
     restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
     env_file: .env
     environment:
       POSTGRES_SERVER: pgbouncer
       POSTGRES_PORT: "6432"
       DB_PGBOUNCER: "true"
       DB_SSL_REQUIRE: "false" # internal Docker network; TLS is terminated at Caddy
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
     command: ["python", "-m", "app.worker.worker"]
     depends_on:
       pgbouncer:
@@ -109,7 +118,7 @@ services:
   # Connects DIRECT to Postgres as the OWNER on 5432 (bypasses PgBouncer) for DDL + role creation.
   migrate:
     profiles: ["migrate"]
-    image: school-erp-backend:latest
+    image: school-erp-backend:${DEPLOY_SHA:-latest}
     build:
       context: ..
       dockerfile: backend/Dockerfile
@@ -126,6 +135,8 @@ services:
 
   postgres:
     image: postgres:15
+    mem_limit: 2g
+    cpus: 2.0
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -146,6 +157,8 @@ services:
   # (DB_* env intentionally unset so edoburu uses the mounted config, not generated config).
   pgbouncer:
     image: edoburu/pgbouncer:1.22.1
+    mem_limit: 128m
+    cpus: 0.25
     restart: unless-stopped
     volumes:
       - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
@@ -158,12 +171,16 @@ services:
 
   redis:
     image: redis:7-alpine
+    mem_limit: 256m
+    cpus: 0.25
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    # Authenticated even on the internal network (S15 defense in depth;
+    # password from .env, enforced present at deploy time).
+    command: ["redis-server", "--save", "", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
     expose:
       - "6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
