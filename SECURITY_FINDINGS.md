@@ -55,6 +55,11 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S09-L1 | Replaced logos orphaned | Low | High | FIXED | Logo replace left the old public asset live forever. `destroy_public_asset` parses the public id from the delivery URL and removes it best-effort; covered in the logo test |
 | M2-S10-M1 | Silent sub-paise rounding | High | High | FIXED | Allocation "10.001" was accepted and stored as 10.00 (Postgres NUMERIC rounding); NaN would 500. New `Money` schema type on every client-supplied amount (allocations, initiate, dues, concessions, structures, plans, salaries): finite, ≤2dp, float-dust tolerant; exhaustive hostile-amount sweep pins 400/422 + zero movement |
 | M2-S10-M2 | Float payroll math | Medium | High | FIXED | `payslip_numbers` summed floats (0.1+0.2 dust on payslips); salary schemas took raw floats. Schemas now `Money`/`MoneyFloat` (JSON-safe validated); math is exact Decimal via str(); exactness unit tests |
+| M2-S11-T1 | Cross-subdomain serving | Medium | High | FIXED | Shared session cookie + role-only middleware: a school-A session rendered school-B's pages (backend RLS still scoped data). Middleware now binds token subdomain to request host (`tenantMismatch` redirect); 10-case unit matrix |
+| M2-S11-H1 | No security headers | Medium | High | FIXED | Zero hardening headers. Now: CSP (Razorpay/Cloudinary allowlists, no eval/wildcards), DENY framing, nosniff, referrer, permissions-policy, prod HSTS, no X-Powered-By. Config regression tests + live production-build curl proof |
+| M2-S13-W1 | Web token persistence | Low | High | FIXED | Session tokens persisted in localStorage on web (XSS-readable forever). Now sessionStorage (tab lifetime); round-trip test pins never-localStorage |
+| M2-S13-N1 | Release allowed http API | Medium | High | FIXED | Release config check blocked only localhost; any http:// LAN URL passed (token interception). Now requires https:// in release; tests |
+| M2-S13-D1 | Missing expo-font peer | Medium | High | FIXED | expo-doctor: missing peer crashes production builds outside Expo Go. Installed SDK-pinned expo-font; doctor 19/22 → 21/22 |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).

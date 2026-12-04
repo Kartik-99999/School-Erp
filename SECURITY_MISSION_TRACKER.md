@@ -34,7 +34,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S07 privileged MFA: DONE (replay guard + admin recovery + prod gate; 336/336 green).
 - S08+S09 crypto+docs: DONE (L1/M9 closed; 352/352 green).
 - S10 financial invariants: DONE (Money type + hypothesis + sweeps; 363/363 green).
-- S11–S20: NOT STARTED.
+- S11+S13 clients: DONE (headers+binding+SDK align; FE 30/30, mobile 19/19).
+- S12+S14–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -249,3 +250,23 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   consistency, concurrency). Partial refunds: durable manual-review
   handling confirmed tested; no workflow requires auto-partial.
 - Suite: 363/363 green (11 new S10).
+
+## S11+S13 frontend + mobile (DONE)
+- FIXED M2-S11-T1 (cross-subdomain serving): host↔token binding.
+- FIXED M2-S11-H1 (headers): full baseline + live curl proof + tests.
+  FE 30/30 green. Cookie review: httpOnly/lax/secure/__Secure all
+  correct; single shared session + per-request binding is the documented
+  boundary (backend RLS final). CSRF N/A (Bearer API, no server actions;
+  next-auth built-in only). Links: rel attrs + server URL validation;
+  notices attachments[] is dead (backend sends none) — left, harmless.
+- FIXED M2-S13-W1 (sessionStorage), M2-S13-N1 (release https),
+  M2-S13-D1 (expo-font peer). Doctor 19/22 -> 21/22; audit still 3
+  (zod exception holds); mobile 19/19, tsc clean, export green.
+- SDK alignment: reverted react 19.3.1 -> 19.2.3 (PR #19 corrected:
+  off-matrix); screens/notifications aligned within SDK 56.
+- Prebuild validated both platforms (scheme/bundle consistent,
+  permissions appropriate); native compilation BLOCKED (no Xcode.app /
+  Android SDK on this machine — documented, incl. release-manifest
+  permission-strip check for the pipeline); Hermes V1 fix needs SDK 57
+  (standalone migration project, deferred with rationale).
+- Push content reviewed (notice title+snippet only, no secrets).

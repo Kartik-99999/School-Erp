@@ -31,8 +31,8 @@ export function validateConfig(env: {
   if (!env.apiUrl) {
     problems.push("API URL is not configured.");
   } else if (!env.isDev) {
-    if (/^http:\/\/localhost(:\d+)?\//i.test(env.apiUrl)) {
-      problems.push("Release build points at a localhost API URL.");
+    if (!/^https:\/\//i.test(env.apiUrl)) {
+      problems.push("Release build must use an https:// API URL (tokens travel on every request).");
     }
     if (env.devFakeRole) problems.push("Dev fake-role flag is set in a release build.");
     if (env.devForce2fa) problems.push("Dev force-2FA flag is set in a release build.");
