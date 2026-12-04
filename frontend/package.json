@@ -41,7 +41,7 @@
     "recharts": "^3.8.1",
     "tailwind-merge": "^2.2.1",
     "tailwindcss-animate": "^1.0.7",
-    "three": "^0.169.0"
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
