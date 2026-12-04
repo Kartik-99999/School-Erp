@@ -137,3 +137,8 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - `backend/app/services/exams.py` (new): scales/types/exams/schedules CRUD, marks bulk + CSV import, results processing, report-card assembly + PDF template (moved with logic)
 - `endpoints/exams.py`: 415 -> ~230 lines, thin HTTP layer (file.read/Response shaping kept)
 - Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
+
+## G10-continued attendance service (da58cd9, pushed)
+- `backend/app/services/attendance.py` (new): student/staff bulk marking, absent WhatsApp alerts, leave auto-override, daily/threshold views, monthly register assembly + PDF template (moved with logic)
+- `endpoints/attendance.py`: 415 -> ~150 lines, thin HTTP layer
+- Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
