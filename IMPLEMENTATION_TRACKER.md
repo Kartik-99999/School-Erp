@@ -150,3 +150,8 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 ## G10-continued payroll service (pushed)
 - `backend/app/services/payroll.py` (new): salary structures, payslip + batch ZIP, shared `payslip_numbers` helper deduplicating single/batch math
 - Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
+
+## G10-continued communications service (pushed) — G10 COMPLETE (8/8)
+- `backend/app/services/communications.py` (new): notices + fan-out, broadcast recipients/log/fanout, events, polls, galleries
+- `endpoints/communication.py`: 569 -> ~220 lines
+- Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
