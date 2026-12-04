@@ -120,3 +120,10 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - `NoticeDetailScreen` accepts `noticeId` via list-fetch fallback; App wires `linking`+`ref`; tap TODO closed
 - `__tests__/deeplink.test.ts`: 8 tests; suite 17/17 green, tsc clean; all config routes cross-checked present in navigator
 - Backend has no push sender yet (tokens stored only) — payload contract documented for when one is built
+
+## G12-rest Three.js tuning (05922df, pushed) — G12 COMPLETE
+- `HeroFallback`: branded static still when WebGL unavailable OR context lost at runtime (probe + `webglcontextlost` listener). R3F `fallback` prop proven insufficient (renders undisplayed `<canvas>` children — caught by failing e2e first).
+- `gl`: `antialias:false` (EffectComposer already renders 8x MSAA target — verified in dist source), `powerPreference: high-performance`; sprite textures disposed on unmount
+- Removed unused `@react-three/drei` + its nested duplicate `three@0.170.0` (single 0.169.0 now; -439 lockfile lines)
+- Gates: 17/17 frontend vitest, tsc clean, `next build` green, 3/3 landing Playwright incl. real `--disable-webgl` browser run
+- CI green on all prior SHAs (197a7eb era, 4/4 success); CI on 05922df pending at push
