@@ -33,6 +33,9 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-L3 | Unverified current kid | Low | High | FIXED | Current-kid rows trusted by prefix. Trial-decrypt in `classify_value`; corrupt rows reported, never counted current; tests |
 | M2-SCAN-01 | push.py urlopen | — | High | FALSE POSITIVE | Bandit B310 on fixed https Expo constant; suppression corrected to `# nosec` |
 | M2-SCAN-02 | PROJECT_STATE.md | — | High | FALSE POSITIVE | Gitleaks `generic-api-key` on prose "HS256-forged" in old commit; allowlist at S14 |
+| M2-S01-M6 | Audit hash forgeable | Medium | High | FIXED | Plain sha256 anyone could recompute. Now `h1$<kid>$` HMAC-SHA256 over all 10 content columns keyed by PII keyring + `verify_content_hash` (True/False/None-legacy); 0008 widens column to varchar(128); legacy rows preserved; old-signature unit tests migrated; verifier tests |
+| M2-S01-M10 | Bank details plaintext | Medium | High | FIXED | School bank account/IFSC/holder/UPI stored plaintext. Now `EncryptedString` (0009 widens to text) + reencrypt TARGETS extended; at-rest ciphertext test + API round-trip |
+| M2-S01-AUTH-F6 | Endless refresh slide | Medium | High | FIXED | Every rotation minted a fresh 8-day token with no lineage. New `family_expires_at` (0010, backfilled created_at+30d, NOT NULL): set at login, inherited across rotations, refresh 401s past cap; set/inherit/expiry tests; raw RLS-test INSERT updated |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).

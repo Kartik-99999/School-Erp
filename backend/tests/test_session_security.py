@@ -327,6 +327,52 @@ async def test_admin_login_without_mfa_by_default(env, ac):
     assert r.json().get("access_token"), r.text
 
 
+async def test_refresh_family_cap_set_and_inherited(env, ac, owner_session):
+    """S01-F6: login starts a ~30-day family; rotations inherit the same cap."""
+    body = await _login(ac, env["stu"], PW)
+    cap0 = (
+        await owner_session.execute(
+            text(
+                "SELECT family_expires_at FROM refresh_tokens WHERE revoked_at IS NULL"
+                " AND user_id = (SELECT id FROM users WHERE email = :e)"
+            ),
+            {"e": env["stu"]},
+        )
+    ).scalar()
+    assert cap0 is not None
+    assert cap0 > datetime.now(timezone.utc) + timedelta(days=29)
+    r = await ac.post(f"{API}/auth/refresh", json={"refresh_token": body["refresh_token"]})
+    assert r.status_code == 200, r.text
+    cap1 = (
+        await owner_session.execute(
+            text(
+                "SELECT family_expires_at FROM refresh_tokens WHERE revoked_at IS NULL"
+                " AND user_id = (SELECT id FROM users WHERE email = :e)"
+            ),
+            {"e": env["stu"]},
+        )
+    ).scalar()
+    assert cap1 == cap0  # rotation must not extend the family
+
+
+async def test_refresh_family_expiry_forces_relogin(env, ac, owner_session):
+    """S01-F6: an expired family cap 401s even with a live refresh token."""
+    body = await _login(ac, env["stu"], PW)
+    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    await owner_session.execute(
+        text(
+            "UPDATE refresh_tokens SET family_expires_at = :t"
+            " WHERE revoked_at IS NULL"
+            " AND user_id = (SELECT id FROM users WHERE email = :e)"
+        ),
+        {"t": past, "e": env["stu"]},
+    )
+    await owner_session.commit()
+    r = await ac.post(f"{API}/auth/refresh", json={"refresh_token": body["refresh_token"]})
+    assert r.status_code == 401, r.text
+    assert "log in again" in r.json()["detail"]
+
+
 def test_production_requires_rs256(monkeypatch):
     from app.core.config import Settings
 

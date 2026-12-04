@@ -79,8 +79,10 @@ async def _bump_token_version_for_id(db: AsyncSession, user_id) -> None:
         db.add(user)
 
 
-async def _new_refresh_token(db: AsyncSession, user_id) -> str:
-    """Issue a refresh token: return the raw token, persist only its sha256 hash."""
+async def _new_refresh_token(db: AsyncSession, user_id, family_expires_at=None) -> str:
+    """Issue a refresh token: return the raw token, persist only its sha256 hash.
+    New logins start a family capped at REFRESH_FAMILY_EXPIRE_DAYS; rotations
+    inherit the presenting token's cap so sessions can't slide forever (S01-F6)."""
     raw = secrets.token_urlsafe(48)
     db.add(
         RefreshToken(
@@ -88,6 +90,8 @@ async def _new_refresh_token(db: AsyncSession, user_id) -> str:
             token_hash=_hash_token(raw),
             expires_at=datetime.now(timezone.utc)
             + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            family_expires_at=family_expires_at
+            or (datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_FAMILY_EXPIRE_DAYS)),
         )
     )
     await db.commit()
@@ -470,9 +474,13 @@ async def refresh_access_token(
     )
     if not token_row or token_row.revoked_at is not None:
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    if token_row.family_expires_at is not None and now > token_row.family_expires_at:
+        raise HTTPException(status_code=401, detail="Session expired — please log in again.")
     token_row.revoked_at = now
     db.add(token_row)
-    new_refresh = await _new_refresh_token(db, rt["user_id"])
+    new_refresh = await _new_refresh_token(
+        db, rt["user_id"], family_expires_at=token_row.family_expires_at
+    )
 
     subdomain = None
     if rt["school_id"]:

@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = secrets.token_urlsafe(48)
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # short-lived; clients refresh via /auth/refresh
     REFRESH_TOKEN_EXPIRE_DAYS: int = 8
+    REFRESH_FAMILY_EXPIRE_DAYS: int = 30
 
     # Comma-separated list of allowed browser origins for CORS.
     BACKEND_CORS_ORIGINS: Union[str, List[str]] = "http://localhost:3001,http://127.0.0.1:3001"

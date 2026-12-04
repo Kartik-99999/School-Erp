@@ -561,6 +561,44 @@ async def test_reencrypt_apply_rewrites_clean_set(owner_session, monkeypatch):
         await s.commit()
 
 
+async def test_audit_hash_verifies_and_detects_tamper(monkeypatch):
+    """S01-M6: new rows carry a keyed HMAC tag that verifies; any edit of a
+    covered column fails verification; legacy plain hashes read as unknown."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from cryptography.fernet import Fernet
+
+    from app.crud.crud_audit import record_audit, verify_content_hash
+
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", f"v7:{Fernet.generate_key().decode()}")
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY_PREVIOUS", None)
+
+    class GoodCM:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *a):
+            return False
+
+    db = MagicMock()
+    db.begin_nested.return_value = GoodCM()
+    db.flush = AsyncMock()
+    entry = await record_audit(
+        db, action="x.test", summary="hello", ip_address="1.2.3.4", actor_role="Teacher"
+    )
+    assert entry.content_hash.startswith("h1$v7$")
+    assert verify_content_hash(entry) is True
+    entry.summary = "forged"
+    assert verify_content_hash(entry) is False
+    entry.summary = "hello"
+    entry.ip_address = "9.9.9.9"
+    assert verify_content_hash(entry) is False
+    entry.ip_address = "1.2.3.4"
+    assert verify_content_hash(entry) is True
+    entry.content_hash = "ab" * 32  # legacy unkeyed row
+    assert verify_content_hash(entry) is None
+
+
 async def test_setup_ticket_cannot_verify_to_full_tokens(admin_no_totp, monkeypatch):
     """S01 auth-F1 (endpoint): with REQUIRE_ADMIN_MFA on, the setup ticket
     from login must NOT mint tokens at /verify — only /setup+/enable."""

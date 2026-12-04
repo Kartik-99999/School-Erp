@@ -45,11 +45,12 @@ class School(Base):
         Boolean, nullable=False, server_default=text("false"), default=False
     )
     bank_name = Column(String(255), nullable=True)
-    bank_account_number = Column(String(34), nullable=True)
-    bank_ifsc = Column(String(11), nullable=True)
+    # Payment credentials at rest (S01-M10). Name/branch stay plaintext.
+    bank_account_number = Column(EncryptedString, nullable=True)
+    bank_ifsc = Column(EncryptedString, nullable=True)
     bank_branch = Column(String(255), nullable=True)
-    bank_account_holder = Column(String(255), nullable=True)
-    bank_upi_id = Column(String(255), nullable=True)
+    bank_account_holder = Column(EncryptedString, nullable=True)
+    bank_upi_id = Column(EncryptedString, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
     updated_at = Column(
         DateTime(timezone=True),

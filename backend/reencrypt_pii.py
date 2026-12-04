@@ -6,7 +6,8 @@ Usage:
 
 Covered columns (all ``EncryptedString``): students(aadhaar_no, apaar_id,
 pen_number), parents(father/mother/guardian_aadhaar), schools
-(razorpay_key_secret, razorpay_webhook_secret), two_factor_secrets(secret).
+(razorpay_key_secret, razorpay_webhook_secret, bank_account_number,
+bank_ifsc, bank_account_holder, bank_upi_id), two_factor_secrets(secret).
 
 Rewrites every value that is not already ``<current-kid>$<token>``: legacy
 plaintext, pre-versioning bare Fernet tokens, and previous-kid ciphertext
@@ -36,6 +37,10 @@ TARGETS = [
     ("parents", "guardian_aadhaar"),
     ("schools", "razorpay_key_secret"),
     ("schools", "razorpay_webhook_secret"),
+    ("schools", "bank_account_number"),
+    ("schools", "bank_ifsc"),
+    ("schools", "bank_account_holder"),
+    ("schools", "bank_upi_id"),
     ("two_factor_secrets", "secret"),
 ]
 
