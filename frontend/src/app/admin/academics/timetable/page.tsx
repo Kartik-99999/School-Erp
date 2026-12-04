@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useConfirm } from "@/components/ui/useConfirm";
 import {
   getClasses,
   getSectionsForClass,
@@ -41,6 +42,7 @@ export default function TimetablePage() {
 
   // Selection State
   const [selectedClass, setSelectedClass] = useState("");
+  const [confirmDialog, askConfirm] = useConfirm();
   const [selectedSection, setSelectedSection] = useState("");
 
   // Timetable State
@@ -104,8 +106,15 @@ export default function TimetablePage() {
 
   const handleAIGenerate = async () => {
     if (!selectedClass || !selectedSection || !activeYearId) return;
-    if (!confirm("This will overwrite the current timetable for this class. Continue?")) return;
+    askConfirm({
+      title: "Generate AI timetable?",
+      description: "This will overwrite the current timetable for this class.",
+      confirmText: "Generate",
+      onConfirm: () => void runAIGenerate(),
+    });
+  };
 
+  const runAIGenerate = async () => {
     setGeneratingAI(true);
     try {
       await generateAITimetable({
@@ -185,14 +194,20 @@ export default function TimetablePage() {
     }
   };
 
-  const handleDeleteSlot = async (slotId: string) => {
-    if (!confirm("Remove this slot?")) return;
-    try {
-      await deleteTimetableSlot(slotId);
-      loadTimetable();
-    } catch (err) {
-      toast.error("Failed to delete slot");
-    }
+  const handleDeleteSlot = (slotId: string) => {
+    askConfirm({
+      title: "Remove this slot?",
+      description: "The timetable slot will be removed. This cannot be undone.",
+      confirmText: "Remove",
+      onConfirm: async () => {
+        try {
+          await deleteTimetableSlot(slotId);
+          loadTimetable();
+        } catch (err) {
+          toast.error("Failed to delete slot");
+        }
+      },
+    });
   };
 
   const getSlotDetails = (day: string, periodId: string) => {
@@ -209,6 +224,7 @@ export default function TimetablePage() {
 
   return (
     <div className="pb-12">
+      {confirmDialog}
       <div className="flex gap-4 border-b mb-6 pb-2">
         <Link
           href="/admin/academics/timetable"

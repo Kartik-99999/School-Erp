@@ -7,6 +7,7 @@ import { Input, Label, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Sparkles, Plus, Users, Trash2, CalendarDays } from "lucide-react";
@@ -33,6 +34,7 @@ export default function ClubsPage() {
   const [membersFor, setMembersFor] = useState<Club | null>(null);
   const [members, setMembers] = useState<any[]>([]);
   const [role, setRole] = useState("Member");
+  const [confirmDialog, askConfirm] = useConfirm();
 
   const load = async () => {
     setLoading(true);
@@ -78,10 +80,16 @@ export default function ClubsPage() {
     }
   };
 
-  const remove = async (c: Club) => {
-    if (!confirm(`Delete ${c.name}?`)) return;
-    await api.delete(`/activities/clubs/${c.id}`);
-    load();
+  const remove = (c: Club) => {
+    askConfirm({
+      title: `Delete ${c.name}?`,
+      description: "This removes the club and its memberships. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        await api.delete(`/activities/clubs/${c.id}`);
+        load();
+      },
+    });
   };
 
   const openMembers = async (c: Club) => {
@@ -126,6 +134,7 @@ export default function ClubsPage() {
 
   return (
     <div>
+      {confirmDialog}
       <PageHeader
         title="Clubs & Societies"
         description="Extracurricular clubs — from Robotics to Debate — and their members."

@@ -7,6 +7,7 @@ import { Input, Label } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Shield, Plus, Trophy, Users, Trash2, Award } from "lucide-react";
@@ -35,6 +36,7 @@ export default function HousesPage() {
   const [pointsReason, setPointsReason] = useState("");
   const [membersFor, setMembersFor] = useState<House | null>(null);
   const [members, setMembers] = useState<any[]>([]);
+  const [confirmDialog, askConfirm] = useConfirm();
 
   const load = async () => {
     setLoading(true);
@@ -79,10 +81,16 @@ export default function HousesPage() {
     }
   };
 
-  const remove = async (h: House) => {
-    if (!confirm(`Delete ${h.name}? This removes its points and memberships.`)) return;
-    await api.delete(`/activities/houses/${h.id}`);
-    load();
+  const remove = (h: House) => {
+    askConfirm({
+      title: `Delete ${h.name}?`,
+      description: "This removes its points and memberships. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        await api.delete(`/activities/houses/${h.id}`);
+        load();
+      },
+    });
   };
 
   const award = async () => {
@@ -136,6 +144,7 @@ export default function HousesPage() {
 
   return (
     <div>
+      {confirmDialog}
       <PageHeader
         title="Houses"
         description="The house system — assign students, track house points, and crown the winners."

@@ -7,6 +7,7 @@ import { Input, Label, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { StudentPicker } from "@/components/activities/StudentPicker";
 import { downloadCsvTemplate } from "@/lib/download";
 import { Trophy, Plus, Users, Trash2 } from "lucide-react";
@@ -33,6 +34,7 @@ export default function SportsPage() {
   const [membersFor, setMembersFor] = useState<Sport | null>(null);
   const [members, setMembers] = useState<any[]>([]);
   const [team, setTeam] = useState("");
+  const [confirmDialog, askConfirm] = useConfirm();
   const [position, setPosition] = useState("");
 
   const load = async () => {
@@ -79,10 +81,16 @@ export default function SportsPage() {
     }
   };
 
-  const remove = async (s: Sport) => {
-    if (!confirm(`Delete ${s.name}?`)) return;
-    await api.delete(`/activities/sports/${s.id}`);
-    load();
+  const remove = (s: Sport) => {
+    askConfirm({
+      title: `Delete ${s.name}?`,
+      description: "This removes the sport and its memberships. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        await api.delete(`/activities/sports/${s.id}`);
+        load();
+      },
+    });
   };
 
   const openMembers = async (s: Sport) => {
@@ -131,6 +139,7 @@ export default function SportsPage() {
 
   return (
     <div>
+      {confirmDialog}
       <PageHeader
         title="Sports"
         description="Sports and teams — squads, coaches, and seasons."

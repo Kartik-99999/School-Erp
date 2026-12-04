@@ -13,8 +13,10 @@ import {
 import { Layers, Search, Filter, Plus, X, Trash2 } from "lucide-react";
 
 import toast from "react-hot-toast";
+import { useConfirm } from "@/components/ui/useConfirm";
 export default function ClassesSetupPage() {
   const [classes, setClasses] = useState<any[]>([]);
+  const [confirmDialog, askConfirm] = useConfirm();
   const [loading, setLoading] = useState(true);
 
   // Modals
@@ -107,33 +109,41 @@ export default function ClassesSetupPage() {
     }
   };
 
-  const handleDeleteClass = async (id: string) => {
-    if (
-      !confirm(
-        "Are you sure you want to delete this class? This will also delete all its sections and associated data."
-      )
-    )
-      return;
-    try {
-      await deleteClass(id);
-      fetchData();
-    } catch (err: any) {
-      toast.error(err.response?.data?.detail || "Failed to delete class");
-    }
+  const handleDeleteClass = (id: string) => {
+    askConfirm({
+      title: "Delete this class?",
+      description: "This will also delete all its sections and associated data.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        try {
+          await deleteClass(id);
+          fetchData();
+        } catch (err: any) {
+          toast.error(err.response?.data?.detail || "Failed to delete class");
+        }
+      },
+    });
   };
 
-  const handleDeleteSection = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this section?")) return;
-    try {
-      await deleteSection(id);
-      fetchData();
-    } catch (err: any) {
-      toast.error(err.response?.data?.detail || "Failed to delete section");
-    }
+  const handleDeleteSection = (id: string) => {
+    askConfirm({
+      title: "Delete this section?",
+      description: "The section will be removed. This cannot be undone.",
+      confirmText: "Delete",
+      onConfirm: async () => {
+        try {
+          await deleteSection(id);
+          fetchData();
+        } catch (err: any) {
+          toast.error(err.response?.data?.detail || "Failed to delete section");
+        }
+      },
+    });
   };
 
   return (
     <div className="max-w-5xl mx-auto space-y-8">
+      {confirmDialog}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-ink">Classes & Sections</h2>

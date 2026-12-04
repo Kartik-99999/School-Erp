@@ -64,4 +64,17 @@ test("signup -> subdomain login -> register student (toast feedback)", async ({
   await page.locator("#father-phone").fill("9999999999");
   await page.getByRole("button", { name: /register student/i }).click();
   await expect(page.getByText("Student created.")).toBeVisible({ timeout: 15000 });
+
+  // 6. Destructive actions use the branded confirm dialog (no native confirm).
+  await page.goto(`${portal}/admin/setup/classes`);
+  await page.getByRole("button", { name: /add class/i }).click();
+  await page.getByPlaceholder("e.g. Class 10").fill("E2E Temp");
+  await page.getByPlaceholder("e.g. 10").fill("99");
+  await page.getByRole("button", { name: /save class/i }).click();
+  await expect(page.getByText("E2E Temp")).toBeVisible({ timeout: 15000 });
+  const row = page.locator("tr", { hasText: "E2E Temp" });
+  await row.getByTitle("Delete Class").click();
+  await expect(page.getByText("Delete this class?")).toBeVisible({ timeout: 5000 });
+  await page.getByRole("button", { name: /^delete$/i }).click();
+  await expect(page.getByText("E2E Temp")).toBeHidden({ timeout: 15000 });
 });

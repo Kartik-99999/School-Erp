@@ -5,6 +5,7 @@ import api from "@/lib/axios";
 import { Modal } from "@/components/ui/Modal";
 import { Input, Label } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { useConfirm } from "@/components/ui/useConfirm";
 import toast from "react-hot-toast";
 import {
   ArrowLeft,
@@ -26,6 +27,7 @@ export default function StudentProfileDeepDive() {
   const { id } = useParams();
   const router = useRouter();
   const [student, setStudent] = useState<any>(null);
+  const [confirmDialog, askConfirm] = useConfirm();
   const [activities, setActivities] = useState<any>(null);
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,10 +91,16 @@ export default function StudentProfileDeepDive() {
     }
   };
 
-  const handleDeleteDocument = async (docId: string) => {
-    if (!confirm("Remove this document?")) return;
-    await api.delete(`/students/${id}/documents/${docId}`);
-    setDocuments((d) => d.filter((x) => x.id !== docId));
+  const handleDeleteDocument = (docId: string) => {
+    askConfirm({
+      title: "Remove this document?",
+      description: "The document will be permanently removed. This cannot be undone.",
+      confirmText: "Remove",
+      onConfirm: async () => {
+        await api.delete(`/students/${id}/documents/${docId}`);
+        setDocuments((d) => d.filter((x) => x.id !== docId));
+      },
+    });
   };
 
   const handleDownloadBonafide = async () => {
@@ -115,6 +123,7 @@ export default function StudentProfileDeepDive() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-8">
+      {confirmDialog}
       {/* Header Actions */}
       <div className="flex items-center justify-between">
         <button

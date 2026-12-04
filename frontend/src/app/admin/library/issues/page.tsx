@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { DataTable } from "@/components/ui/DataTable";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { getBooks, issueBook, getIssues, returnBook } from "@/lib/api/library";
 import { getStudents, Student } from "@/lib/api/students";
 import { Search, CornerDownRight, Undo2, AlertTriangle } from "lucide-react";
@@ -13,6 +14,7 @@ export default function IssueReturnDeskPage() {
   const pathname = usePathname();
 
   const [issues, setIssues] = useState<any[]>([]);
+  const [confirmDialog, askConfirm] = useConfirm();
   const [loading, setLoading] = useState(true);
 
   // Issue Mode Context
@@ -87,15 +89,22 @@ export default function IssueReturnDeskPage() {
     }
   };
 
-  const handleReturn = async (issueId: string) => {
-    if (!confirm("Confirm returning this book?")) return;
-    try {
-      const res = await returnBook(issueId);
-      toast.success(res.message);
-      loadIssues();
-    } catch (err: any) {
-      toast.error(err.response?.data?.detail || "Failed to return book");
-    }
+  const handleReturn = (issueId: string) => {
+    askConfirm({
+      title: "Return this book?",
+      description: "The issue will be marked returned.",
+      confirmText: "Return",
+      isDestructive: false,
+      onConfirm: async () => {
+        try {
+          const res = await returnBook(issueId);
+          toast.success(res.message);
+          loadIssues();
+        } catch (err: any) {
+          toast.error(err.response?.data?.detail || "Failed to return book");
+        }
+      },
+    });
   };
 
   const filteredStudents =
@@ -170,6 +179,7 @@ export default function IssueReturnDeskPage() {
 
   return (
     <div className="pb-12">
+      {confirmDialog}
       <div className="flex gap-4 border-b mb-6 pb-2">
         <Link
           href="/admin/library/catalog"
