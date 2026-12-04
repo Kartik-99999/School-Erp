@@ -367,8 +367,8 @@ listed 10 assurance defects. All resolved on `mission/security-assurance-v2`:
 - F1: GHSA-9p44 (trivy-action script injection, our v0.33.1 in range) →
   upgraded to verified v0.36.0 (tag peeled, post-incident commit, inputs
   re-checked). GHSA-69fq: NO exposure (pin equals restored legit tag;
-  engine outside compromised set). CI docker re-run with v0.36.0 pending
-  at write time — confirm green before merge (see handoff).
+  engine outside compromised set). CI docker green on v0.36.0 (all six
+  jobs × push+PR).
 - F2: audit-gate failed open on empty output/errors/unknown shapes/
   unattributable advisories — rewrote fail-closed + 20 regression tests.
 - F3: rls_verify trusted substrings (smuggled tautologies pass) — now
