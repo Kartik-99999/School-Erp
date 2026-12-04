@@ -1,7 +1,7 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
 Checkpoint written 2026-12-04, updated same day. All work below is committed
-and pushed through `3496ebc`; CI was running on the new SHAs at handoff —
+and pushed through `6b5074b`; CI was running on the new SHAs at handoff —
 confirm green before merging anything.
 
 ## 1. Original mission
@@ -15,10 +15,10 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `3496ebc`
-  (`docs: tracker entry for G13 mobile offline batch`; code in `8c24f05` +
-  `9a92c6c`: mobile connectivity/errors/OfflineBanner, 9/9 vitest green,
-  tsc clean)
+- Current branch: `mission/phase3-backend`, HEAD `6b5074b`
+  (deep-link batch `b4c53fa`: scheme + linking config + push-tap nav +
+  typed param lists + NoticeDetail noticeId fallback, 17/17 vitest green,
+  tsc clean; prior: offline batch `8c24f05` + `9a92c6c`)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -52,7 +52,7 @@ dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGEL
 G12-partial (toast system, useConfirm x13, error/loading boundaries, reduced
 motion + hero pause, onboarding + landing Playwright e2e green), G13-partial
 (dev-flag gating, config validation, vitest wired into CI, offline batch:
-connectivity/errors/banner).
+connectivity/errors/banner, deep links + push-tap nav + typed param lists).
 
 ## 4. Partially completed / remaining goals
 
@@ -60,10 +60,11 @@ connectivity/errors/banner).
 - G10-rest: 6 more service modules (admissions, exams, attendance,
   academic-year, comms, payroll) — incremental, one per commit.
 - G12-rest: optional Three.js landing tuning only.
-- G13-rest: deep links, device build validation (needs device/EAS session).
+- G13-rest: device build validation only (needs device/EAS session).
 - NOT STARTED: G11 background queue (large standalone workstream).
-- Recommended next: **G13-rest** (deep links first, cheap) or **G12-rest**
-  Three.js tuning. G11 needs a fresh session with infra verification.
+- Recommended next: **G12-rest** Three.js tuning, or **G10-continued**
+  (next service module). G11 + G13 device builds need a fresh session
+  with infra/device verification.
 
 ## 5. Key files changed (this checkpoint's work on top of prior phases)
 
