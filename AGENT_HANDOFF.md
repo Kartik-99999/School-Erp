@@ -1,7 +1,7 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
 Checkpoint written 2026-12-04, updated same day. All work below is committed
-and pushed through `12a1dba`; CI running on the G11 batch at handoff —
+and pushed through `c9687b8`; CI running on the G11 batch at handoff —
 confirm green before merging anything.
 
 ## 1. Original mission
@@ -15,9 +15,9 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `12a1dba`
-  (G11 COMPLETE `6316a33`: PG queue + worker + broadcast migration +
-  /jobs monitoring; 254/254 green, 99% worker coverage, live-verified.
+- Current branch: `mission/phase3-backend`, HEAD `c9687b8`
+  (G11 `6316a33` + hardening `19d7cac`: PgBouncer-safe worker, compose
+  service, TESTING/CHANGELOG; 254/254 green, live-verified.
   Local DB at Alembic head 0004)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):

@@ -8,7 +8,7 @@ completed research or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `12a1dba`, all pushed (CI running on G11 at
+`mission/phase3-backend` @ `c9687b8`, all pushed (CI running on G11 at
 handoff — confirm: `gh run list --branch mission/phase3-backend`), suite
 254/254 + frontend 17/17 vitest + tsc + build + 3/3 landing e2e + mobile
 17/17 vitest green, PRs #4–#8 open awaiting OWNER review (you cannot
@@ -21,7 +21,7 @@ builds need EAS/device).
 Pick the next goal in this order and execute it fully (inspect → implement →
 test → verify → commit → push → update tracker):
 
-1. Confirm CI green on `12a1dba`, then write the final delivery
+1. Confirm CI green on `c9687b8`, then write the final delivery
    report (mission §17): per-goal classifications, test counts (254
    backend + 17 frontend + 17 mobile + 3 landing e2e), CI results,
    commits/PRs, rating, blockers. Only G13 device builds (needs
