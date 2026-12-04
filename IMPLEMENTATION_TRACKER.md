@@ -127,3 +127,8 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - Removed unused `@react-three/drei` + its nested duplicate `three@0.170.0` (single 0.169.0 now; -439 lockfile lines)
 - Gates: 17/17 frontend vitest, tsc clean, `next build` green, 3/3 landing Playwright incl. real `--disable-webgl` browser run
 - CI green on all prior SHAs (197a7eb era, 4/4 success); CI on 05922df pending at push
+
+## G10-continued admissions service (ca684b6, pushed)
+- `backend/app/services/admissions.py` (new): public intake, enquiry CRUD, stage transitions, atomic enquiry-to-student conversion — logic moved verbatim
+- `endpoints/admissions.py`: 208 -> ~110 lines, thin HTTP layer
+- Gates: ruff/black/isort clean, 237/237 backend tests green (0 failures/errors, JUnit-verified)
