@@ -28,7 +28,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S00 baseline: DONE (this entry).
 - S01 differential audit: DONE (batches 1–10; 299/299 green).
 - S02 dependency advisories: DONE (backend clean; FE 6→0; mobile 9→3+exception; CI gate live).
-- S03–S20: NOT STARTED.
+- S03 Dependabot: DONE (10 applied+verified, 3 rejected with ignores, 0 open).
+- S04–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -141,3 +142,14 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - Replaced `npm audit --audit-level=high || true` with
   scripts/audit-gate.py in CI (fails on unapproved high/critical, expired
   or out-of-scope exceptions; all three modes negative-tested).
+
+## S03 Dependabot remediation (DONE)
+- Applied + verified on the mission branch: #12 ssh-action 1.2.5, #14
+  buildx v4, #22 bcrypt 5.1.0 (newer than the PR; legacy-hash compat
+  proven), FE #17/#20/#23 + #15 vitest 5.1.2 (with required @types/node
+  ^24), mobile #16/#18 + #19 react-dom 19.3.1 with paired react 19.3.1
+  (the solo PR fails Mobile CI on ERESOLVE).
+- Rejected with documented rationale + dependabot.yml semver-major
+  ignores: #13/#21 solo Expo SDK 56→58 jumps (matrix rule), #24
+  postprocessing 3.x (needs React 19 + fiber 9).
+- All 13 PRs commented and closed; open-PR count is 0.
