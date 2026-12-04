@@ -8,22 +8,24 @@ completed research or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `8a9b23d`, all pushed, CI green (runs 47233273325
-+ 47233263615), suite 236/236 + frontend tsc/tests/build green, PRs #4–#8
-open awaiting OWNER review (you
+`mission/phase3-backend` @ `1786185`, all pushed, CI green (runs 47237627577
++ 47237572163), suite 236/236 + frontend tsc/tests/build + 1 Playwright e2e
+green, PRs #4–#8 open awaiting OWNER review (you
 cannot self-approve; never force-push). Goals done: Phase 0, G01–G09,
-G14–G22 except G11/G12/G13 (G10 partial with 2 modules, G19 core).
+G14–G22 except G11/G13 (G10 partial with 2 modules, G12 partial with toasts/
+confirms/e2e, G19 core).
 
 ## Your task
 
 Pick the next goal in this order and execute it fully (inspect → implement →
 test → verify → commit → push → update tracker):
 
-1. **G12 frontend quality** (recommended): replace `alert()` feedback
-   (~30 sites, see `docs/COMPLETENESS_TRIAGE.md`) with toasts/inline states,
-   then add error boundaries + loading/empty states per route. Verify in a
-   real browser (headless) against the local stack; keep `tsc`, `npm test`,
-   and `next build` green. One concern per commit.
+1. **G12-continued** (recommended): add error boundaries
+   (`error.tsx` per segment) + loading/empty states per route, then
+   reduced-motion support and Three.js landing tuning. Verify with
+   `tsc`, `npm test`, `next build`, and the Playwright suite
+   (`npx playwright test`, backend running; signup is 5/hour/IP
+   rate-limited so restart it between full runs). One concern per commit.
 2. **G10-continued** (alternative): extract the next service module
    (admissions or exams) following the proven pattern in
    `app/services/payments.py` + `app/services/students.py`; keep all 236

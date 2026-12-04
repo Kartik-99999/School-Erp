@@ -14,8 +14,8 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `8a9b23d`
-  (`fix(completeness): dead buttons, fictional dashboard, mock homework URL (G21)`)
+- Current branch: `mission/phase3-backend`, HEAD `1786185`
+  (`feat(fe): replace blocking confirm() with ConfirmDialog via useConfirm (G12)`)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -80,8 +80,8 @@ dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGEL
   `next build` green (verified locally for the G21 UI changes). Coverage (greenlet-aware): deps 95,
   auth 86, fees 87, twofa 85, jwt 97, crud_fees 94, preauth 90,
   rls_verify 97, razorpay 85.
-- CI: runs `47233273325` (PR) + `47233263615` (push) — **completed/success**
-  on SHA `8a9b23d` (lint, scans, backend 233/233 on PG15 service, frontend
+- CI: runs `47237627577` (PR) + `47237572163` (push) — **completed/success**
+  on SHA `1786185` (lint, scans, backend 233/233 on PG15 service, frontend
   tsc/tests/build, mobile checks, Docker builds).
 - H1 regression test proven fails-without/passes-with (stash check).
 - H2 fresh-DB bring-up verified on disposable `erpcore_h2` (dropped after).
