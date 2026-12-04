@@ -462,3 +462,56 @@ async def test_pooled_connection_drops_tenant_context(owner_session):
         await conn.execute(_text("SELECT current_setting('app.current_tenant', true)"))
     ).scalar()
     assert after in (None, ""), after
+
+
+async def test_financial_bola_matrix_receipt_pdf(mx, ac, owner_session):
+    """G08: receipt PDFs are financial + minor PII. Staff/finance roles and
+    the owning student/parent read them; everyone else is denied — with
+    cross-tenant reads 404ing (indistinguishable from missing)."""
+    s = owner_session
+    rid = (
+        await s.execute(
+            text(
+                "INSERT INTO fee_receipts (school_id, student_id, receipt_number,"
+                " total_amount, payment_mode) VALUES (CAST(:s AS uuid),"
+                " CAST(:st AS uuid), :n, '100.00', 'Cash') RETURNING id"
+            ),
+            {"s": mx["A"], "st": mx["s1"], "n": f"MX-R-{mx['suf']}"},
+        )
+    ).scalar()
+    await s.commit()
+    try:
+        url = f"{API}/fees/receipts/{rid}/pdf"
+        H = mx["H"]
+        assert (await ac.get(url, headers=H["admin"])).status_code == 200
+        assert (await ac.get(url, headers=H["acct"])).status_code == 200
+        assert (await ac.get(url, headers=H["teach"])).status_code == 403
+        assert (await ac.get(url, headers=H["s1"])).status_code == 200
+        assert (await ac.get(url, headers=H["s2"])).status_code == 403
+        assert (await ac.get(url, headers=H["p1"])).status_code == 200
+        assert (await ac.get(url, headers=H["p2"])).status_code == 403
+        assert (await ac.get(url, headers=H["badm"])).status_code == 404
+        assert (await ac.get(url, headers=H["super"])).status_code == 403
+        assert (await ac.get(url, headers=H["ghost"])).status_code == 403
+        assert (await ac.get(url)).status_code in (401, 403)
+    finally:
+        await s.execute(
+            text("DELETE FROM fee_receipts WHERE id = CAST(:r AS uuid)"), {"r": str(rid)}
+        )
+        await s.commit()
+
+
+async def test_dues_scoped_and_role_gated(mx, ac):
+    """G08: dues list is admin/accountant-only; students/parents are 403
+    (they use the portal surface); cross-tenant sees an empty list."""
+    H = mx["H"]
+    r = await ac.get(f"{API}/fees/dues", headers=H["admin"])
+    assert r.status_code == 200
+    r = await ac.get(f"{API}/fees/dues", headers=H["acct"])
+    assert r.status_code == 200
+    r = await ac.get(f"{API}/fees/dues", headers=H["s1"])
+    assert r.status_code == 403
+    r = await ac.get(f"{API}/fees/dues", headers=H["p1"])
+    assert r.status_code == 403
+    r = await ac.get(f"{API}/fees/dues", headers=H["badm"])
+    assert r.status_code == 200 and r.json()["data"] == []
