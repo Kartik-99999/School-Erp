@@ -146,3 +146,7 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 ## G10-continued academic-years service (pushed)
 - `backend/app/services/academic_years.py` (new): year CRUD + per-user active-year get/set (tenant-checked)
 - Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
+
+## G10-continued payroll service (pushed)
+- `backend/app/services/payroll.py` (new): salary structures, payslip + batch ZIP, shared `payslip_numbers` helper deduplicating single/batch math
+- Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
