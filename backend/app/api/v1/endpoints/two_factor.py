@@ -37,6 +37,7 @@ from app.db import preauth
 from app.models.two_factor import TwoFactorRecoveryCode, TwoFactorSecret
 from app.models.users import User
 from app.schemas.two_factor import (
+    TwoFactorAdminResetRequest,
     TwoFactorDisableRequest,
     TwoFactorEnableRequest,
     TwoFactorEnableResponse,
@@ -186,6 +187,9 @@ async def two_factor_enable(
 
     tfa.is_enabled = True
     tfa.confirmed_at = datetime.now(timezone.utc)
+    # Seed the replay guard with the enrollment code's step: the code that
+    # proved possession can't then be replayed at the first challenged login.
+    tfa.last_used_step = twofa.totp_matched_step(tfa.secret, payload.code)
     db.add(tfa)
 
     # Replace any prior recovery codes with a fresh set.
@@ -257,6 +261,78 @@ async def two_factor_disable(
     return {"success": True, "message": "2FA disabled." if was_enabled else "2FA was not enabled."}
 
 
+@router.post("/admin-reset")
+@limiter.limit("10/minute")
+async def two_factor_admin_reset(
+    payload: TwoFactorAdminResetRequest,
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context_or_bypass),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+) -> Any:
+    """Controlled account recovery (S07 anti-lockout): de-enroll another
+    user's 2FA when they lose their authenticator AND recovery codes.
+
+    Same hierarchy as admin password reset: a School Admin may reset
+    non-admin accounts in their own school (never a peer admin); only a
+    Super Admin may reset administrators. The requester re-authenticates
+    with their own password, the target's sessions all die (tv bump +
+    refresh revoke), and the reset is audit-logged with both identities.
+    """
+    if token_data.role not in ("School Admin", "Super Admin"):
+        raise HTTPException(status_code=403, detail="Not authorized to reset 2FA.")
+    try:
+        target_uuid = UUID(str(payload.user_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid user id.")
+    requester = (
+        (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
+        .scalars()
+        .first()
+    )
+    if not requester or not await averify_password(payload.password, requester.hashed_password):
+        raise HTTPException(status_code=400, detail="Incorrect password.")
+    target_query = select(User).filter(User.id == target_uuid)
+    if token_data.role == "School Admin":
+        target_query = target_query.filter(User.school_id == UUID(token_data.school_id))
+    target = (await db.execute(target_query)).scalars().first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found in your school.")
+    if token_data.role == "School Admin" and str(target.id) != token_data.user_id:
+        from app.models.users import Role
+
+        target_role = (
+            (await db.execute(select(Role).filter(Role.id == target.role_id))).scalars().first()
+        )
+        if target_role and target_role.name in ("School Admin", "Super Admin"):
+            raise HTTPException(
+                status_code=403,
+                detail="Only a Super Admin can reset another administrator's 2FA.",
+            )
+    await db.execute(
+        delete(TwoFactorRecoveryCode).where(TwoFactorRecoveryCode.user_id == target.id)
+    )
+    await db.execute(delete(TwoFactorSecret).where(TwoFactorSecret.user_id == target.id))
+    from app.api.v1.endpoints.auth import _bump_token_version, _revoke_user_refresh_tokens
+
+    _bump_token_version(target)
+    db.add(target)
+    await _revoke_user_refresh_tokens(db, target.id)
+    await record_audit(
+        db,
+        action="auth.2fa_admin_reset",
+        school_id=target.school_id,
+        actor_user_id=UUID(token_data.user_id),
+        actor_email=requester.email,
+        actor_role=token_data.role,
+        entity_type="User",
+        entity_id=target.id,
+        summary=f"2FA reset for {target.email} by {requester.email}",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return {"success": True, "message": "2FA has been reset for the account."}
+
+
 @router.post("/verify")
 @limiter.limit("10/minute")
 async def two_factor_verify_login(
@@ -299,23 +375,39 @@ async def two_factor_verify_login(
     if not user or not user.is_active:
         raise invalid_session
 
-    tfa = await _get_secret(db, user.id)
+    # Row-locked: concurrent verifications serialize here so a TOTP step or
+    # recovery code can't be consumed twice (S07 single-use).
+    tfa = (
+        (
+            await db.execute(
+                select(TwoFactorSecret).filter(TwoFactorSecret.user_id == user.id).with_for_update()
+            )
+        )
+        .scalars()
+        .first()
+    )
     if not tfa or not tfa.is_enabled:
         # 2FA was disabled between step 1 and step 2 — nothing to verify; issue tokens.
         return await _issue_login_tokens(db, user, request, role_name)
 
     code = (payload.code or "").strip()
     used_recovery = False
-    if not twofa.verify_totp(tfa.secret, code):
-        # Fall back to a single-use recovery code.
+    step = twofa.totp_matched_step(tfa.secret, code)
+    if step is not None and (tfa.last_used_step is None or step > tfa.last_used_step):
+        tfa.last_used_step = step
+        db.add(tfa)  # persisted by the commit inside _issue_login_tokens
+    elif step is None:
+        # Not a valid TOTP — fall back to a single-use recovery code.
         rc = (
             (
                 await db.execute(
-                    select(TwoFactorRecoveryCode).filter(
+                    select(TwoFactorRecoveryCode)
+                    .filter(
                         TwoFactorRecoveryCode.user_id == user.id,
                         TwoFactorRecoveryCode.code_hash == twofa.hash_recovery_code(code),
                         TwoFactorRecoveryCode.used_at.is_(None),
                     )
+                    .with_for_update()
                 )
             )
             .scalars()
@@ -326,6 +418,10 @@ async def two_factor_verify_login(
         rc.used_at = datetime.now(timezone.utc)
         db.add(rc)  # persisted by the commit inside _issue_login_tokens
         used_recovery = True
+    else:
+        # Valid code, already-consumed step: an intercepted replay. Same
+        # generic message as an invalid code (no validity oracle).
+        raise HTTPException(status_code=400, detail="Invalid 2FA code.")
 
     tokens = await _issue_login_tokens(db, user, request, role_name)
     if used_recovery:

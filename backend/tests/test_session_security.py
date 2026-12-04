@@ -316,12 +316,13 @@ async def test_admin_mfa_requirement_and_enrollment(env, ac, owner_session, monk
         f"{API}/auth/2fa/enable", headers=ticket, json={"code": twofa.current_code(secret)}
     )
     assert r.status_code == 200, r.text
-    # ...and now logs in through the normal TOTP challenge.
+    # ...and now logs in through the normal TOTP challenge (next-step code:
+    # the enable step is consumed by the S07 replay guard).
     r = await ac.post(f"{API}/auth/login", data={"username": env["adm"], "password": PW})
     assert r.json().get("requires_2fa") is True, r.text
     r = await ac.post(
         f"{API}/auth/2fa/verify",
-        json={"mfa_token": r.json()["mfa_token"], "code": twofa.current_code(secret)},
+        json={"mfa_token": r.json()["mfa_token"], "code": twofa.code_for_step(secret, 1)},
     )
     assert r.status_code == 200 and r.json().get("access_token"), r.text
     # Non-admins are unaffected by the flag.
@@ -330,9 +331,23 @@ async def test_admin_mfa_requirement_and_enrollment(env, ac, owner_session, monk
 
 
 async def test_admin_login_without_mfa_by_default(env, ac):
-    assert settings.REQUIRE_ADMIN_MFA is False  # shipped default (see matrix)
+    assert settings.REQUIRE_ADMIN_MFA is None  # tri-state (S07)
+    assert settings.require_admin_mfa is False  # non-production default
     r = await ac.post(f"{API}/auth/login", data={"username": env["adm"], "password": PW})
     assert r.json().get("access_token"), r.text
+
+
+def test_admin_mfa_required_in_production_unless_overridden(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("REQUIRE_ADMIN_MFA", raising=False)
+    assert Settings().require_admin_mfa is True
+    monkeypatch.setenv("REQUIRE_ADMIN_MFA", "false")
+    assert Settings().require_admin_mfa is False
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.delenv("REQUIRE_ADMIN_MFA", raising=False)
+    assert Settings().require_admin_mfa is False
 
 
 async def test_refresh_family_cap_set_and_inherited(env, ac, owner_session):

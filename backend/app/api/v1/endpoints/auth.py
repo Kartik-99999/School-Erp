@@ -177,6 +177,7 @@ async def _issue_login_tokens(db: AsyncSession, user, request: Request, role_nam
 class PasswordResetRequest(BaseModel):
     user_id: UUID
     new_password: str
+    current_password: str  # requester's own password (S07 step-up re-auth)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -210,6 +211,15 @@ async def reset_password(
     # Verify the requester is an Admin or Super Admin
     if token_data.role not in ["School Admin", "Super Admin"]:
         raise HTTPException(status_code=403, detail="Not authorized to reset passwords")
+    # Step-up re-auth (S07): resetting a password is an account-takeover
+    # primitive — a hijacked admin session alone must not wield it.
+    requester = (
+        (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
+        .scalars()
+        .first()
+    )
+    if not requester or not await averify_password(req.current_password, requester.hashed_password):
+        raise HTTPException(status_code=400, detail="Incorrect password.")
     _check_password_policy(req.new_password)
 
     user_query = select(User).filter(User.id == req.user_id)
@@ -394,7 +404,7 @@ async def login_access_token(
     # the MFA credential doubles as a self-enrollment ticket at /auth/2fa/setup
     # (+ /enable), after which they log in through the normal challenge.
     if (
-        settings.REQUIRE_ADMIN_MFA
+        settings.require_admin_mfa
         and role_name in ("School Admin", "Super Admin")
         and not ident["tfa_enabled"]
     ):

@@ -26,6 +26,7 @@ export default function AdminStudentsPage() {
   const [loading, setLoading] = useState(true);
   const [resetTarget, setResetTarget] = useState<any | null>(null);
   const [newPassword, setNewPassword] = useState("");
+  const [ownPassword, setOwnPassword] = useState("");
   const [resetting, setResetting] = useState(false);
 
   const fetchStudents = useCallback(
@@ -76,16 +77,18 @@ export default function AdminStudentsPage() {
 
   const submitReset = async () => {
     if (!resetTarget?.user_id) return toast.error("No user account found for this student.");
-    if (!newPassword) return;
+    if (!newPassword || !ownPassword) return;
     setResetting(true);
     try {
       await api.post("/auth/reset-password", {
         user_id: resetTarget.user_id,
         new_password: newPassword,
+        current_password: ownPassword,
       });
       toast.success(`Password for ${resetTarget.first_name} has been reset.`);
       setResetTarget(null);
       setNewPassword("");
+      setOwnPassword("");
     } catch (err) {
       console.error(err);
       toast.error("Failed to reset password.");
@@ -224,6 +227,7 @@ export default function AdminStudentsPage() {
                           onClick={() => {
                             setResetTarget(std);
                             setNewPassword("");
+                            setOwnPassword("");
                           }}
                         >
                           <KeyRound size={14} /> Reset
@@ -280,7 +284,7 @@ export default function AdminStudentsPage() {
             <Button variant="secondary" onClick={() => setResetTarget(null)}>
               Cancel
             </Button>
-            <Button onClick={submitReset} disabled={!newPassword || resetting}>
+            <Button onClick={submitReset} disabled={!newPassword || !ownPassword || resetting}>
               {resetting ? "Resetting..." : "Reset Password"}
             </Button>
           </>
@@ -296,6 +300,16 @@ export default function AdminStudentsPage() {
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
           autoFocus
+        />
+        <Label htmlFor="ownpw" required>
+          Your password (confirms this reset)
+        </Label>
+        <Input
+          id="ownpw"
+          type="password"
+          placeholder="Enter your own password"
+          value={ownPassword}
+          onChange={(e) => setOwnPassword(e.target.value)}
         />
         <p className="text-xs text-ink-muted mt-2">
           The student uses their admission number to sign in with this password.

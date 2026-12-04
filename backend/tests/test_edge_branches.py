@@ -620,7 +620,11 @@ async def test_admin_cannot_reset_peer_admin_password(edge, ac, owner_session):
         r = await ac.post(
             f"{API}/auth/reset-password",
             headers=h,
-            json={"user_id": str(peer), "new_password": "N3w!PeerPass"},
+            json={
+                "user_id": str(peer),
+                "new_password": "N3w!PeerPass",
+                "current_password": "Edge!Pass1",
+            },
         )
         assert r.status_code == 403, r.text
         # Peer can still log in with the OLD password (untouched).
@@ -633,9 +637,24 @@ async def test_admin_cannot_reset_peer_admin_password(edge, ac, owner_session):
         r = await ac.post(
             f"{API}/auth/reset-password",
             headers=h,
-            json={"user_id": str(stu), "new_password": "N3w!StuPass"},
+            json={
+                "user_id": str(stu),
+                "new_password": "N3w!StuPass",
+                "current_password": "Edge!Pass1",
+            },
         )
         assert r.status_code == 200, r.text
+        # S07: wrong requester password blocks the reset (step-up re-auth).
+        r = await ac.post(
+            f"{API}/auth/reset-password",
+            headers=h,
+            json={
+                "user_id": str(stu),
+                "new_password": "N3w!StuPass2",
+                "current_password": "Wrong!Pass1",
+            },
+        )
+        assert r.status_code == 400, r.text
     finally:
         await s.execute(
             text("DELETE FROM refresh_tokens WHERE user_id IN (:a, :b)"),

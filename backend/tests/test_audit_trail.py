@@ -131,7 +131,7 @@ async def test_new_events_fire(env, ac, owner_session):
     r = await ac.post(
         f"{API}/auth/reset-password",
         headers=h,
-        json={"user_id": env["uid"], "new_password": "N3w!Passwd"},
+        json={"user_id": env["uid"], "new_password": "N3w!Passwd", "current_password": PW},
     )
     assert r.status_code == 200, r.text
     actions = {

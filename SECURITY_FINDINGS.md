@@ -43,6 +43,11 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-M9 | Upload malware scanning | Medium | High | OPEN → S09 | No AV scanning active: `CLOUDINARY_MODERATION` hook exists (cloudinary.py:130) but is unset by default with no quarantine workflow. Current controls verified (allowlist, magic, size caps, private delivery). S09 to evaluate scanning/quarantine feasibility |
 | M2-S01-L1 | Ciphertext transplant | Low | High | OPEN → S08 | `EncryptedString` binds no column/row context (Fernet has no AAD), so a DB writer could copy ciphertext across fields. S08 to add context binding |
 | M2-S06-V1 | Concurrent double-vote 500 | Low | High | FIXED | `vote_poll` check-then-insert raced: the loser hit the unique backstop as an unhandled IntegrityError (500). Now rolls back and returns the same 400 already-voted; sequential + concurrent tests |
+| M2-S07-T1 | TOTP replay in window | Medium | High | FIXED | A code verified repeatedly inside the ±30s window. New `last_used_step` (0011) enforces strictly-increasing counters (seeded at enable, locked row); replay returns the generic invalid-code 400; unit + endpoint tests |
+| M2-S07-R1 | Recovery-code race | Medium | High | FIXED | Concurrent /verify with one recovery code both passed the unused check. Row locks serialize consumption (secret + code rows); concurrent test pins [200, 400] + single burn |
+| M2-S07-A1 | No controlled recovery | High | High | FIXED | Lost authenticator + codes meant permanent lockout (or silent global flag flip). New Super/Admin-hierarchy `POST /auth/2fa/admin-reset` with requester re-auth, session kill, and dual-identity audit; hierarchy + flow tests |
+| M2-S07-E1 | Admin MFA unenforced | High | High | FIXED | `REQUIRE_ADMIN_MFA` defaulted False everywhere. Now tri-state: explicit override wins, else required in production; transition + lockout runbook in docs/MFA_ENROLLMENT.md; default-matrix tests |
+| M2-S07-P1 | Reset without re-auth | Medium | High | FIXED | Admin password reset (account-takeover primitive) needed only a session. Now requires the requester's own password; both FE reset modals updated with confirm field; wrong-password test |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).

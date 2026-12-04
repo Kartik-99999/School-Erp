@@ -134,10 +134,20 @@ class Settings(BaseSettings):
 
     # Require confirmed TOTP for School Admin / Super Admin logins. When no TOTP
     # is enrolled, login returns requires_2fa_setup + an MFA token the client
-    # exchanges at /auth/2fa/setup (self-enrollment). OFF by default until the
-    # portals ship the enrollment UX (see docs/AUTHORIZATION.md); enable in
-    # production once they do.
-    REQUIRE_ADMIN_MFA: bool = False
+    # exchanges at /auth/2fa/setup (self-enrollment). Explicit override; when
+    # unset, admins MUST enroll in production and MAY skip elsewhere (S07).
+    # The enrollment UX exists on both portals and the transition + lockout
+    # runbook is documented in docs/MFA_ENROLLMENT.md — see it before
+    # disabling this in production.
+    REQUIRE_ADMIN_MFA: bool | None = None
+
+    @property
+    def require_admin_mfa(self) -> bool:
+        """Effective privileged-MFA requirement: explicit setting wins,
+        otherwise production requires it (dev/test stay frictionless)."""
+        if self.REQUIRE_ADMIN_MFA is not None:
+            return self.REQUIRE_ADMIN_MFA
+        return self.require_rls
 
     @property
     def jwt_private_key(self) -> str:

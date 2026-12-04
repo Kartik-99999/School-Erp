@@ -31,7 +31,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S03 Dependabot: DONE (10 applied+verified, 3 rejected with ignores, 0 open).
 - S04 password hashing: DONE (Argon2id + transparent upgrade; 310/310 green).
 - S05+S06 isolation+authz: DONE (registry gate + 6-role matrix; 328/328 green).
-- S07–S20: NOT STARTED.
+- S07 privileged MFA: DONE (replay guard + admin recovery + prod gate; 336/336 green).
+- S08–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -193,3 +194,20 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   medical fully visible to intra-tenant staff (accepted school-safety
   practice, not trimmed); staff bank/PII trimming already enforced.
 - Suite: 328/328 green.
+
+## S07 privileged MFA (DONE)
+- FIXED M2-S07-T1 (TOTP replay): 0011 adds last_used_step; verify
+  enforces strictly-increasing counters under a row lock (seeded at
+  enable); replay gets the generic invalid-code 400.
+- FIXED M2-S07-R1 (recovery race): locked selects serialize burns.
+- FIXED M2-S07-A1 (no recovery path): new admin-reset endpoint with
+  admin-hierarchy rules, requester re-auth, session kill, audit.
+- FIXED M2-S07-E1 (unenforced in prod): tri-state flag, production
+  default required; docs/MFA_ENROLLMENT.md transition + lockout runbook.
+- FIXED M2-S07-P1 (reset w/o re-auth): requester password now required;
+  both FE reset modals updated (tsc + 17/17 green).
+- Evaluated and deferred with rationale: MFA-challenge single-use (each
+  exchange now needs a fresh single-use code, so challenge replay gains
+  nothing; server-side jti tracking deferred as disproportionate).
+- Tests: 7 new S07 + prod-gate matrix; existing enable→verify sequences
+  moved to step-explicit codes. Suite: 336/336 green.
