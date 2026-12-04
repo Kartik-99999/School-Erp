@@ -30,7 +30,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S02 dependency advisories: DONE (backend clean; FE 6→0; mobile 9→3+exception; CI gate live).
 - S03 Dependabot: DONE (10 applied+verified, 3 rejected with ignores, 0 open).
 - S04 password hashing: DONE (Argon2id + transparent upgrade; 310/310 green).
-- S05–S20: NOT STARTED.
+- S05+S06 isolation+authz: DONE (registry gate + 6-role matrix; 328/328 green).
+- S07–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -173,3 +174,22 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   failure, 100-byte migration incl. post-upgrade tail sensitivity,
   5-way concurrent logins, change writes argon2, MFA-gated upgrade) +
   reset-confirm argon2 assertion; suite 310/310.
+
+## S05+S06 tenant isolation + authorization (DONE)
+- Enumerated all 241 API operations at runtime: 229 carry JWT deps,
+  12 reviewed no-JWT (7 public-by-design, logout token-credential,
+  webhook HMAC, 3 MFA-token) — each manually verified in code.
+- Registry gate (tests/test_route_registry.py): fails on any operation
+  without auth/tenant deps outside the reviewed PUBLIC/NO_TENANT_SCOPE
+  sets; stale-entry + walker-sanity guards included.
+- Matrix (tests/test_s06_matrix.py, 2 schools × 6 roles + ghost):
+  role gates (houses/students-create/bulk/payroll/jobs/audit/fees/
+  messaging), cross-tenant 404s (mutation/detail/download), ownership
+  (documents/report-cards/leaves-shape/notifications/votes), Super Admin
+  bypass shape, missing/invalid tenant (403 ghost, 401 forged, 400
+  primitive), pooled-connection GUC reset.
+- FIXED M2-S06-V1 (vote race 500 → 400 + rollback).
+- Overbroad-response review: Aadhaar masked last-4 for all roles;
+  medical fully visible to intra-tenant staff (accepted school-safety
+  practice, not trimmed); staff bank/PII trimming already enforced.
+- Suite: 328/328 green.

@@ -42,6 +42,7 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-PAY-H1t | Vacuous phantom test | — | High | FIXED (test) | `test_reconcile_failure_leaves_no_phantom_receipt` mock lacked order_id, so it failed at the F7 binding check and never exercised the dues-changed savepoint path. Mock fixed to full fidelity + error-detail assertion locks the mechanism |
 | M2-S01-M9 | Upload malware scanning | Medium | High | OPEN → S09 | No AV scanning active: `CLOUDINARY_MODERATION` hook exists (cloudinary.py:130) but is unset by default with no quarantine workflow. Current controls verified (allowlist, magic, size caps, private delivery). S09 to evaluate scanning/quarantine feasibility |
 | M2-S01-L1 | Ciphertext transplant | Low | High | OPEN → S08 | `EncryptedString` binds no column/row context (Fernet has no AAD), so a DB writer could copy ciphertext across fields. S08 to add context binding |
+| M2-S06-V1 | Concurrent double-vote 500 | Low | High | FIXED | `vote_poll` check-then-insert raced: the loser hit the unique backstop as an unhandled IntegrityError (500). Now rolls back and returns the same 400 already-voted; sequential + concurrent tests |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).
