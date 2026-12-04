@@ -350,6 +350,19 @@ def test_admin_mfa_required_in_production_unless_overridden(monkeypatch):
     assert Settings().require_admin_mfa is False
 
 
+async def test_logout_idempotent_and_kills_refresh(env, ac):
+    """S17: logout revokes the refresh token; repeats and garbage are still
+    200 (no oracle, no crash); the token no longer refreshes."""
+    body = await _login(ac, env["stu"], PW)
+    rt = body["refresh_token"]
+    assert (await ac.post(f"{API}/auth/logout", json={"refresh_token": rt})).status_code == 200
+    assert (await ac.post(f"{API}/auth/logout", json={"refresh_token": rt})).status_code == 200
+    assert (
+        await ac.post(f"{API}/auth/logout", json={"refresh_token": "garbage-token"})
+    ).status_code == 200
+    assert (await ac.post(f"{API}/auth/refresh", json={"refresh_token": rt})).status_code == 401
+
+
 async def test_refresh_family_cap_set_and_inherited(env, ac, owner_session):
     """S01-F6: login starts a ~30-day family; rotations inherit the same cap."""
     body = await _login(ac, env["stu"], PW)

@@ -15,12 +15,16 @@ const API_ORIGIN = (() => {
 //   through inline <script> tags, so a nonce-free strict policy would break
 //   the app. The nonce upgrade (per-request nonce via middleware x-nonce +
 //   matching CSP) is the documented follow-up; everything else here is
-//   already strict (no unsafe-eval, no wildcards, no object/plugins).
+//   already strict (no wildcards, no object/plugins).
+// - 'unsafe-eval' is allowed in development ONLY: Next's dev server evaluates
+//   modules through eval() (eval-based sourcemaps); production builds never
+//   need it and must not have it.
 // - Razorpay checkout.js + its iframe are the only third-party script/frame
 //   allowances; images may additionally load from Cloudinary + data: URIs.
+const isProd = process.env.NODE_ENV === "production";
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com",
+  `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"} https://checkout.razorpay.com`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https://res.cloudinary.com",
   "font-src 'self' data:",
@@ -41,7 +45,7 @@ const securityHeaders = [
   // HSTS in production only: localhost is HTTP and browsers ignore HSTS
   // there anyway, but emitting it outside production risks nothing either
   // way — keep the header honest about the deployment boundary.
-  ...(process.env.NODE_ENV === "production"
+  ...(isProd
     ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
     : []),
 ];

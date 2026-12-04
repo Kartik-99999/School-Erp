@@ -29,7 +29,27 @@ describe("security headers", () => {
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("https://checkout.razorpay.com");
     expect(csp).toContain("https://res.cloudinary.com");
-    expect(csp).not.toContain("unsafe-eval");
+    // This suite runs as NODE_ENV=test: dev builds allow unsafe-eval (Next
+    // dev-server sourcemaps); the production assertion below forbids it.
+    expect(csp).toContain("unsafe-eval");
+  });
+
+  it("forbids unsafe-eval and emits HSTS in production", async () => {
+    // NODE_ENV is typed readonly on process.env; route through a mutable view.
+    const env = process.env as Record<string, string | undefined>;
+    const prev = env.NODE_ENV;
+    env.NODE_ENV = "production";
+    try {
+      // @ts-expect-error: vitest-only cache-busting query (?prod forces a fresh
+      // module evaluation under the stubbed env); tsc cannot resolve query paths.
+      const fresh = await import("../../../next.config.js?prod");
+      const rules = await fresh.default.headers();
+      const headers = Object.fromEntries(rules[0].headers.map((h: any) => [h.key, h.value]));
+      expect(headers["Content-Security-Policy"]).not.toContain("unsafe-eval");
+      expect(headers["Strict-Transport-Security"]).toContain("max-age=63072000");
+    } finally {
+      env.NODE_ENV = prev;
+    }
   });
 
   it("never allows wildcard script or frame sources", async () => {

@@ -430,6 +430,25 @@ async def record_offline_payment(
     except HTTPException:
         raise
     except Exception:
+        # Possibly a lost duplicate-reference race: roll back, then return
+        # the winner when this reference already settled (idempotent retry),
+        # else the generic 400. Never masks other failures as success.
+        await db.rollback()
+        if payment_in.transaction_reference:
+            existing = (
+                (
+                    await db.execute(
+                        select(FeeReceipt).filter(
+                            FeeReceipt.school_id == UUID(school_id),
+                            FeeReceipt.transaction_reference == payment_in.transaction_reference,
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if existing:
+                return APIResponse(success=True, data=existing)
         logger.exception("Recording offline payment failed")
         raise HTTPException(status_code=400, detail="Could not record the payment.")
 

@@ -1179,3 +1179,150 @@ async def test_concurrent_adhoc_dues_bill_once(pay, owner_session):
         )
     ).scalar()
     assert n == 1
+
+
+async def test_webhook_malformed_and_empty_intent_400(pay, ac, owner_session, monkeypatch):
+    """S17: corrupt or allocation-less order notes fail closed (400), with no
+    receipt and no dues movement."""
+    from unittest.mock import MagicMock
+
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    for bad_intent, pid in (
+        ("not-json{{{", f"pay_{uuid.uuid4().hex[:10]}"),
+        ("[]", f"pay_{uuid.uuid4().hex[:10]}"),
+    ):
+        client.order.fetch = MagicMock(
+            return_value={
+                "id": "order_1",
+                "status": "paid",
+                "notes": {"school": pay["school"], "intent": bad_intent},
+            }
+        )
+        r = await ac.post(
+            f"{API}/fees/payments/online/webhook/{pay['school']}",
+            content=json.dumps(_captured_event("order_1", pid, 19999)),
+            headers={"X-Razorpay-Signature": "ok"},
+        )
+        assert r.status_code == 400, (bad_intent, r.text)
+        assert await _receipt_count(owner_session, pid) == 0
+
+
+async def test_resettle_returns_existing_receipt(pay, ac, owner_session, monkeypatch):
+    """S17: settling an already-settled intent returns the original receipt
+    (idempotent) instead of crediting dues twice."""
+    from sqlalchemy.future import select
+
+    from app.models.school import School
+    from app.services.payments import record_online_payment
+
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+    first = (
+        await owner_session.execute(
+            text("SELECT id FROM fee_receipts WHERE transaction_reference = :p"), {"p": pid}
+        )
+    ).scalar()
+    school = (
+        (await owner_session.execute(select(School).filter(School.id == pay["school"])))
+        .scalars()
+        .first()
+    )
+    again = await record_online_payment(owner_session, school, "order_1", pid)
+    assert str(again.id) == str(first)
+    assert await _receipt_count(owner_session, pid) == 1
+    paid = (
+        await owner_session.execute(
+            text("SELECT amount_paid FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+            {"i": pay["schedules"]["s1"]},
+        )
+    ).scalar()
+    assert paid == Decimal("199.99")  # credited once, not twice
+
+
+async def test_offline_duplicate_reference_idempotent(pay, ac, owner_session):
+    """S17: two concurrent offline posts with one transaction reference yield
+    one receipt; the race loser receives the winner (200), not a 400 that a
+    teller would retry into a double charge."""
+    body = {
+        "student_id": pay["students"]["s1"],
+        "payment_mode": "Cash",
+        "transaction_reference": f"DUP-{uuid.uuid4().hex[:8]}",
+        "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+    }
+    h = await _login(ac, pay["admin"])
+    r1, r2 = await asyncio.gather(
+        ac.post(f"{API}/fees/payments/offline", headers=h, json=body),
+        ac.post(f"{API}/fees/payments/offline", headers=h, json=body),
+    )
+    assert r1.status_code == 200, r1.text
+    assert r2.status_code == 200, r2.text
+    assert r1.json()["data"]["id"] == r2.json()["data"]["id"]
+    n = (
+        await owner_session.execute(
+            text("SELECT count(*) FROM fee_receipts WHERE transaction_reference = :r"),
+            {"r": body["transaction_reference"]},
+        )
+    ).scalar()
+    assert n == 1
+    paid = (
+        await owner_session.execute(
+            text("SELECT amount_paid FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+            {"i": pay["schedules"]["s1"]},
+        )
+    ).scalar()
+    assert paid == Decimal("199.99")
+
+
+async def test_gateway_errors_map_to_502(pay, ac, owner_session, monkeypatch):
+    """S17: Razorpay SDK failures surface as retriable 502s, never 500s."""
+    from unittest.mock import MagicMock
+
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    client.order.fetch = MagicMock(side_effect=Exception("gateway down"))
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 502, r.text
+    assert await _receipt_count(owner_session, pid) == 0
+
+
+async def test_reconcile_marks_unpaid_intent_pending(pay, ac, owner_session, monkeypatch):
+    """S17: an intent whose order never paid lands in still_pending (and an
+    intent row that vanished mid-run lands in errors, not a crash)."""
+    h = await _login(ac, pay["admin"])
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '1 hour',"
+            " razorpay_order_id = 'order_unpaid'"
+            " WHERE razorpay_order_id = 'order_1'"
+        )
+    )
+    await owner_session.commit()
+    from unittest.mock import MagicMock
+
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    client.order.fetch = MagicMock(return_value={"id": "order_unpaid", "status": "created"})
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["data"]["still_pending"]) == 1
+    assert r.json()["data"]["settled"] == []
