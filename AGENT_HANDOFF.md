@@ -14,8 +14,8 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `7c66431`
-  (`feat(fe): error/loading boundaries + staff/me + teacher classes page (G12/G21)`)
+- Current branch: `mission/phase3-backend`, HEAD `c65bde0`
+  (`feat(fe): boundaries, loading states, reduced motion, hero pause (G12)`)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -80,7 +80,7 @@ dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGEL
   screenshot-verified in Chromium against seeded timetable. Coverage (greenlet-aware): deps 95,
   auth 86, fees 87, twofa 85, jwt 97, crud_fees 94, preauth 90,
   rls_verify 97, razorpay 85.
-- CI: `1786185` green (`47237627577` PR + `47237572163` push); `7c66431`
+- CI: `7c66431` green (`47240079031` PR + `47239954094` push); `c65bde0`
   pushed — CI runs pending at handoff time (verify green before review) (lint, scans, backend 233/233 on PG15 service, frontend
   tsc/tests/build, mobile checks, Docker builds).
 - H1 regression test proven fails-without/passes-with (stash check).
