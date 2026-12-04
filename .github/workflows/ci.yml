@@ -323,7 +323,7 @@ jobs:
       # pair on the setuptools phantom failed the gate), so .trivyignore
       # must carry every reviewed artifact ID, not just HIGH/CRITICAL.
       - name: Trivy backend image
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           # Action default v0.65.0 is not on the upstream release list —
           # the silent download 404 fails setup. Pin the locally-verified
@@ -345,7 +345,7 @@ jobs:
           name: trivy-backend-sarif
           path: trivy-backend.sarif
       - name: Trivy frontend image
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.76.2 # see above — default v0.65.0 not on release list
           image-ref: erp-frontend:ci
