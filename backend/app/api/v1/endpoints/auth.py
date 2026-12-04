@@ -41,7 +41,15 @@ REUSE_GRACE_SECONDS = 30
 # password against it when the identifier is unknown, so unknown-user and
 # wrong-password responses cost the same ~100ms bcrypt — no timing oracle for
 # account enumeration.
-_DUMMY_HASH = "$2b$12$BU35es2PLIkCcoKkHzt3r.CRniGtaHI9BPwc3rpQL2.oDC5/o9Vta"
+# Dummy hash for unknown users (G04): Argon2id with the EXACT production
+# policy parameters (t=3, m=64MiB, p=4), hashing a random unknowable
+# password — it performs identical work to a real verification and can
+# never match. MUST track security._ph: if policy params change,
+# regenerate this (a params mismatch re-opens the timing oracle, and the
+# G04 timing test pins comparability). Legacy bcrypt accounts verify in
+# bcrypt-time regardless — an accepted, shrinking residual (transparent
+# upgrade converts them on every successful login).
+_DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$j7rmN1ofMbXaO06RL0BLlQ$8tzD9PMtreR7iEDmAYCS9isAFkkV8RIUjK4Bf3XA4zk"
 
 
 def _hash_token(raw: str) -> str:
@@ -336,7 +344,12 @@ async def login_access_token(
     # fail-closed RLS), and no verified context exists yet on the login path.
     ident = await preauth.auth_lookup(db, form_data.username)
     candidate = ident["hashed_password"] if ident else _DUMMY_HASH
-    if not ident or not await averify_password(form_data.password, candidate):
+    # G04: NO short-circuit — unknown users pay the full dummy-verify cost.
+    # `if not ident or not await averify(...)` would skip hashing for
+    # unknown accounts (~2ms vs ~100ms), a remotely measurable enumeration
+    # oracle. Both paths below perform one policy-params Argon2id verify.
+    password_ok = await averify_password(form_data.password, candidate)
+    if not ident or not password_ok:
         metrics_inc("auth_login_failure")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
