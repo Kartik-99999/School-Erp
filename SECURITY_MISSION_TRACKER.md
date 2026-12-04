@@ -33,7 +33,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S05+S06 isolation+authz: DONE (registry gate + 6-role matrix; 328/328 green).
 - S07 privileged MFA: DONE (replay guard + admin recovery + prod gate; 336/336 green).
 - S08+S09 crypto+docs: DONE (L1/M9 closed; 352/352 green).
-- S10–S20: NOT STARTED.
+- S10 financial invariants: DONE (Money type + hypothesis + sweeps; 363/363 green).
+- S11–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -229,3 +230,22 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   M2-S09-L1 (logo orphans).
 - Tests: 5 S08 + 11 S09 new; L4 + cloudinary suites updated to the new
   contracts. Suite: 352/352 green.
+
+## S10 financial invariants (DONE)
+- FIXED M2-S10-M1 (silent sub-paise rounding + NaN 500): shared Money
+  schema type (finite, <=2dp, float-dust tolerant within 1e-9 so the
+  clients' JSON-number sums keep working) on all 11 client-supplied
+  money fields; caught by the new hostile-amount sweep, proven fixed.
+- FIXED M2-S10-M2 (float payroll): salary schemas to Money/MoneyFloat,
+  payslip_numbers to exact Decimal math; 0.1-style exactness tests.
+- Property tests (hypothesis 6.170.28, pinned + audited): paise/Decimal
+  round-trips (100 examples each, stats-verified), float/sub-paise
+  rejection. DB invariants as seeded-random sweeps — hypothesis @given
+  cannot drive async examples (nested-loop failure, proven empirically):
+  allocation conservation (25 trials), refund conservation (15),
+  hostile-amount zero-movement (17 exhaustive), cross-student rejection.
+- All 9 spec invariants evidenced (exactness, no-negatives, no-dupes,
+  captured-only, refund bounds, no cross-student/tenant, reconcile
+  consistency, concurrency). Partial refunds: durable manual-review
+  handling confirmed tested; no workflow requires auto-partial.
+- Suite: 363/363 green (11 new S10).

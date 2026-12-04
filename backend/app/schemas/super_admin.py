@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr
 
+from app.schemas.fees import Money
+
 
 class SchoolBase(BaseModel):
     name: str
@@ -60,8 +62,8 @@ class SchoolResponse(SchoolBase):
 class SubscriptionPlanBase(BaseModel):
     name: str
     description: Optional[str] = None
-    price_monthly: Decimal
-    price_annual: Decimal
+    price_monthly: Money
+    price_annual: Money
     features: Dict[str, Any] = {}
 
 

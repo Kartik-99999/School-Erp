@@ -2,6 +2,7 @@
 #   ./venv/bin/pip install -r requirements-dev.txt
 pytest>=8.0
 pytest-asyncio>=0.23
+hypothesis>=6.0  # S10 property-based financial invariant tests
 httpx>=0.27          # used by fastapi.testclient (already a runtime dep)
 fakeredis>=2.20      # in-process Redis fake for the rate-limiter Redis-path test
 

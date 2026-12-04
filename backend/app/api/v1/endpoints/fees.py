@@ -35,6 +35,7 @@ from app.schemas.fees import (
     FeeConcessionResponse,
     FeeReceiptResponse,
     FeeScheduleResponse,
+    Money,
     OfflinePaymentCreate,
     PaymentAllocation,
     StudentFeeConcessionCreate,
@@ -434,7 +435,7 @@ async def record_offline_payment(
 
 
 class OnlinePaymentInitiate(BaseModel):
-    amount: Decimal = Field(gt=0)
+    amount: Money = Field(gt=0)
     student_id: UUID
     allocations: List[PaymentAllocation] = Field(min_length=1)
 

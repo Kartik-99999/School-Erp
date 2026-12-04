@@ -10,6 +10,7 @@ paths) is shared through one helper. Behavior is unchanged.
 import io
 import logging
 import zipfile
+from decimal import Decimal
 from typing import List, Tuple
 from uuid import UUID
 
@@ -57,15 +58,24 @@ async def create_salary_structure(
     return await crud_staff_salary.create(db, obj_in=structure_in, school_id=school_id)
 
 
-def payslip_numbers(structure) -> Tuple[float, float, float]:
-    """(gross_earnings, total_deductions, net_payable) for one salary structure."""
+def payslip_numbers(structure) -> Tuple[Decimal, Decimal, Decimal]:
+    """(gross_earnings, total_deductions, net_payable) for one salary structure.
+
+    Exact Decimal arithmetic (S10): NUMERIC columns already yield Decimals;
+    the JSON allowances/deductions recover exactly via str() because input
+    validation guarantees ≤2dp values (see clean_money_float). Never float.
+    """
+
+    def _dec(v) -> Decimal:
+        return v if isinstance(v, Decimal) else Decimal(str(v))
+
     gross = (
-        float(structure.basic_salary)
-        + float(structure.hra)
-        + float(structure.da)
-        + sum(structure.allowances.values())
+        _dec(structure.basic_salary)
+        + _dec(structure.hra)
+        + _dec(structure.da)
+        + sum((_dec(v) for v in (structure.allowances or {}).values()), Decimal("0"))
     )
-    deductions = sum(structure.deductions.values())
+    deductions = sum((_dec(v) for v in (structure.deductions or {}).values()), Decimal("0"))
     return gross, deductions, gross - deductions
 
 

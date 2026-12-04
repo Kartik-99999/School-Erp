@@ -53,6 +53,8 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S09-X1 | EXIF in stored images | Medium | High | FIXED | Originals served byte-identical, leaking EXIF GPS/XMP to link holders. `validate_upload` now re-encodes raster images EXIF-free (GIF excepted: no EXIF, frames preserved); logo upload test proves stripped bytes reach storage |
 | M2-S09-S1 | SVG entity attacks | Low | High | FIXED | SVG was extension-only (entity-expansion bombs, XXE-shaped exfil). Now requires well-formed `<svg>` root with no `<!ENTITY`; tests |
 | M2-S09-L1 | Replaced logos orphaned | Low | High | FIXED | Logo replace left the old public asset live forever. `destroy_public_asset` parses the public id from the delivery URL and removes it best-effort; covered in the logo test |
+| M2-S10-M1 | Silent sub-paise rounding | High | High | FIXED | Allocation "10.001" was accepted and stored as 10.00 (Postgres NUMERIC rounding); NaN would 500. New `Money` schema type on every client-supplied amount (allocations, initiate, dues, concessions, structures, plans, salaries): finite, ≤2dp, float-dust tolerant; exhaustive hostile-amount sweep pins 400/422 + zero movement |
+| M2-S10-M2 | Float payroll math | Medium | High | FIXED | `payslip_numbers` summed floats (0.1+0.2 dust on payslips); salary schemas took raw floats. Schemas now `Money`/`MoneyFloat` (JSON-safe validated); math is exact Decimal via str(); exactness unit tests |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).
