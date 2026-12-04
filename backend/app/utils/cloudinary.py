@@ -50,10 +50,34 @@ _MAGIC = {
     ".jpg": [b"\xff\xd8\xff"],
     ".jpeg": [b"\xff\xd8\xff"],
     ".gif": [b"GIF87a", b"GIF89a"],
-    ".webp": [b"RIFF"],
     ".zip": [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"],
-    ".mp4": [b"\x00\x00\x00\x18ftyp", b"\x00\x00\x00 ftyp"],
 }
+
+# HTML/script openers rejected inside text-ish uploads (txt/csv have no magic
+# of their own, so a trivial polyglot check beats nothing). Case-insensitive,
+# leading whitespace/BOM tolerated.
+_HTML_OPENER_RE = re.compile(
+    rb"^\s*(?:\xef\xbb\xbf)?\s*<(?:!doctype\s+html|html|script|svg)\b", re.IGNORECASE
+)
+
+
+def _magic_ok(ext: str, content: bytes) -> bool:
+    """True when content matches the extension's magic. WebP requires the full
+    RIFF....WEBP header (RIFF alone also matches AVI/WAV); MP4 requires the
+    ftyp box at offset 4 with ANY box size (fixed-size lists miss valid files
+    and invite bypasses); txt/csv reject HTML openers (S01-L4)."""
+    if ext == ".webp":
+        return content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    if ext == ".mp4":
+        return len(content) >= 8 and content[4:8] == b"ftyp"
+    if ext in (".txt", ".csv"):
+        return _HTML_OPENER_RE.match(content) is None
+    prefixes = _MAGIC.get(ext)
+    if prefixes is None:
+        return True  # no rule (e.g. svg) — extension-only
+    return any(content.startswith(p) for p in prefixes)
+
+
 _MAGIC[".doc"] = _MAGIC[".xls"] = _MAGIC[".ppt"] = [b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"]
 _MAGIC[".docx"] = _MAGIC[".xlsx"] = _MAGIC[".pptx"] = _MAGIC[".zip"]
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -96,9 +120,7 @@ def validate_upload(
     ext = os.path.splitext(filename or "")[1].lower()
     if ext not in allowed_exts:
         raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'.")
-    prefixes = _MAGIC.get(ext)
-    if prefixes and not any(content.startswith(p) for p in prefixes):
-        # Text-ish formats (txt/csv/svg) have no magic — extension-only.
+    if not _magic_ok(ext, content):
         raise HTTPException(status_code=400, detail="File content does not match its extension.")
     return sanitize_filename(filename), ext
 

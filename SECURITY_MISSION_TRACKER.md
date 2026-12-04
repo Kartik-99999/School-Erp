@@ -83,3 +83,10 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - FIXED M2-S01-M7 (SVG logos): raster-only; downgraded to Low after
   verifying passive <img>/Image rendering on both clients.
 - Suite: 282/282 green.
+
+## S01 batch 7
+- FIXED M2-S01-M1 (dup kid fail-fast), M2-S01-L2 (dev $ passthrough),
+  M2-S01-M11 (audit summary sanitization), M2-S01-L4 (magic checks).
+- FALSE POSITIVES with evidence: recovery rate limit (limiter exists),
+  MFA TTL (already 5 min), preauth search_path (pinned 6/6 + verified).
+- Suite: 286/286 green.

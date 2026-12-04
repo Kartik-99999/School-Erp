@@ -21,6 +21,13 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-PAY-F4 | Refund double-reversal | Medium | High | FIXED | Concurrent refunds raced on unlocked receipt row. Row lock added; direct-call race test (HTTP pairs observed to serialize) fails pre-fix, passes post-fix |
 | M2-S01-M8 | Request-ID spoofing | Medium | High | FIXED | Client X-Request-ID honored verbatim into audit rows. Sanitized to safe charset (mint on empty); middleware test |
 | M2-S01-M7 | SVG logo XSS | Low | Medium | FIXED (hardening) | SVG excluded from logo formats. Direct-open execution only — web/mobile render in passive image elements (verified), so downgraded from Medium |
+| M2-S01-M1 | Duplicate kid | Medium | High | FIXED | Reused kid across current/previous silently dropped a generation. `_keyring` now raises; test |
+| M2-S01-L2 | $-plaintext misclassify | Low | High | FIXED | Dev no-key reads of `$` values raised; now pass through in dev plaintext mode (prod unchanged — keys always required); test |
+| M2-S01-M11 | Audit summary injection | Low | High | FIXED | Control chars stripped + 2k cap centrally in `record_audit`; test |
+| M2-S01-L4 | Weak magic checks | Low | High | FIXED | Full RIFF/WEBP header, ftyp-at-any-size, HTML-opener rejection for txt/csv; tests |
+| M2-S01-FP3 | Recovery rate limit | — | High | FALSE POSITIVE | Agent claimed none; `/verify` carries 10/min limiter (two_factor.py:261), recovery flows through it |
+| M2-S01-FP4 | MFA token TTL | — | High | FALSE POSITIVE | Agent claimed 10 min; `MFA_TOKEN_EXPIRE_MINUTES = 5` (jwt.py:11) |
+| M2-S01-FP5 | preauth search_path | — | High | FALSE POSITIVE | All 6 functions pin `SET search_path = public, pg_temp`; now continuously enforced by the hardened verifier |
 | M2-SCAN-01 | push.py urlopen | — | High | FALSE POSITIVE | Bandit B310 on fixed https Expo constant; suppression corrected to `# nosec` |
 | M2-SCAN-02 | PROJECT_STATE.md | — | High | FALSE POSITIVE | Gitleaks `generic-api-key` on prose "HS256-forged" in old commit; allowlist at S14 |
 

@@ -300,6 +300,81 @@ def test_logo_rejects_svg():
     assert {".png", ".jpg", ".jpeg", ".webp"} <= LOGO_EXTS
 
 
+def test_duplicate_kid_fails_fast(monkeypatch):
+    """S01-M1: reusing a kid across current/previous keys raises instead of
+    silently dropping one generation."""
+    import pytest
+    from cryptography.fernet import Fernet
+
+    from app.core.crypto import _keyring
+
+    k1, k2 = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", f"v1:{k1}")
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY_PREVIOUS", f"v1:{k2}")
+    with pytest.raises(RuntimeError, match="share kid"):
+        _keyring()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY_PREVIOUS", f"v0:{k2}")
+    assert sorted(_keyring()) == ["v0", "v1"]
+
+
+def test_dev_plaintext_with_dollar_passes_through(monkeypatch):
+    """S01-L2: with no keys configured (dev plaintext mode), legacy values
+    containing '$' read back instead of raising."""
+    from app.core.crypto import EncryptedString
+
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", None)
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY_PREVIOUS", None)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    assert EncryptedString().process_result_value("a$b", None) == "a$b"
+
+
+async def test_audit_summary_strips_control_chars():
+    """S01-M11: newlines/control chars in audit summaries are folded away so
+    caller data can't forge audit-trail lines."""
+    from unittest.mock import MagicMock
+
+    from app.crud.crud_audit import record_audit
+
+    class GoodCM:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *a):
+            return False
+
+    db = MagicMock()
+    db.begin_nested.return_value = GoodCM()
+    await record_audit(db, action="x.test", summary="A\n[fake] B\t\x00" + "z" * 3000)
+    entry = db.add.call_args[0][0]
+    assert "\n" not in entry.summary and "\t" not in entry.summary
+    assert entry.summary.startswith("A [fake] B")
+    assert len(entry.summary) == 2000
+
+
+def test_magic_checks_reject_polyglots():
+    """S01-L4: WebP needs the full RIFF....WEBP header, MP4 the ftyp box at
+    any size, and txt/csv reject HTML openers."""
+    import pytest
+    from fastapi import HTTPException
+
+    from app.utils.cloudinary import ALLOWED_RESOURCE_EXTENSIONS, validate_upload
+
+    kw = {"allowed_exts": ALLOWED_RESOURCE_EXTENSIONS}
+    assert validate_upload("a.webp", b"RIFF\x01\x02\x03\x04WEBPxx", **kw)[1] == ".webp"
+    with pytest.raises(HTTPException):
+        validate_upload("a.webp", b"RIFF\x01\x02\x03\x04AVI xx", **kw)  # AVI, not WebP
+    assert validate_upload("a.mp4", b"\x00\x00\x01\x00ftypmp42", **kw)[1] == ".mp4"
+    with pytest.raises(HTTPException):
+        validate_upload("a.mp4", b"\x00\x00\x00\x18moovxxxx", **kw)
+    assert validate_upload("a.txt", b"plain notes here")[1] == ".txt"
+    with pytest.raises(HTTPException):
+        validate_upload("a.txt", b"  <script>alert(1)</script>")
+    with pytest.raises(HTTPException):
+        validate_upload("a.csv", b"<html><body>x")  # case-insensitive below too
+    with pytest.raises(HTTPException):
+        validate_upload("a.csv", b"\xef\xbb\xbf<HTML>hi")
+
+
 async def test_setup_ticket_cannot_verify_to_full_tokens(admin_no_totp, monkeypatch):
     """S01 auth-F1 (endpoint): with REQUIRE_ADMIN_MFA on, the setup ticket
     from login must NOT mint tokens at /verify — only /setup+/enable."""

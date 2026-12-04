@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 from contextvars import ContextVar
 from typing import Optional
 
@@ -45,6 +46,10 @@ async def record_audit(
     (alert on it; silent audit gaps are a security incident, S01-H2).
     Stores a sha256 of the canonical content for tamper-evidence, plus the
     request correlation id (from the middleware, unless overridden)."""
+    if summary is not None:
+        # Summaries embed caller data (document types, names): strip control
+        # characters (log/audit-line injection) and cap length (S01-M11).
+        summary = re.sub(r"[\x00-\x1f\x7f]+", " ", summary).strip()[:2000]
     entry = AuditLog(
         school_id=school_id,
         actor_user_id=actor_user_id,

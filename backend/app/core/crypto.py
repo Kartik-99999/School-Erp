@@ -64,7 +64,14 @@ def _keyring() -> Dict[str, Fernet]:
         kid, f = parse_key_setting(
             settings.PII_ENCRYPTION_KEY_PREVIOUS, "PII_ENCRYPTION_KEY_PREVIOUS"
         )
-        keys.setdefault(kid, f)
+        if kid in keys:
+            # A reused kid would silently drop one key generation and strand
+            # every row encrypted under it — fail fast, everywhere (S01-M1).
+            raise RuntimeError(
+                "PII_ENCRYPTION_KEY and PII_ENCRYPTION_KEY_PREVIOUS share kid "
+                f"{kid!r}: use a fresh kid for each rotation generation."
+            )
+        keys[kid] = f
     return keys
 
 
@@ -100,6 +107,11 @@ class EncryptedString(TypeDecorator):
         if value is None:
             return None
         keys = _keyring()
+        if not keys and not settings.require_rls:
+            # Dev plaintext mode (no keys configured): nothing is decryptable
+            # by definition, so even $-containing legacy values pass through
+            # instead of raising (S01-L2). Production always has keys.
+            return value
         # Versioned ciphertext: <kid>$<token> — prefer the tagged key.
         if "$" in value:
             kid, _, token = value.partition("$")
