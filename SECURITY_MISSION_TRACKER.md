@@ -26,7 +26,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 ## Goal status
 
 - S00 baseline: DONE (this entry).
-- S01–S20: NOT STARTED.
+- S01 differential audit: DONE (batches 1–10; 299/299 green).
+- S02–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -95,3 +96,30 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - FIXED M2-S01-M5 (external URL validation on 3 link fields), M2-S01-M2
   (all-or-nothing reencrypt), M2-S01-L3 (verified-current classification).
 - Suite: 291/291 green.
+
+## S01 batch 9
+- FIXED M2-S01-M6 (keyed audit HMAC `h1$<kid>$` over all content columns +
+  verify API; 0008 widens content_hash to varchar(128); legacy unit tests
+  migrated to the new signature, properties preserved + extended).
+- FIXED M2-S01-M10 (school bank fields now EncryptedString; 0009 widens to
+  text; reencrypt TARGETS extended; at-rest ciphertext + round-trip test).
+- FIXED M2-S01-AUTH-F6 (refresh family cap: 0010 adds NOT NULL
+  family_expires_at, backfilled, inherited across rotations, 401 past cap).
+- Migrations verified on disposable DB (up to head, down to 0007, legacy
+  data preserved) and applied locally (43/43 refresh rows backfilled).
+- Suite: 295/295 green.
+
+## S01 batch 10 (S01 COMPLETE)
+- FIXED M2-S01-PAY-F10 (currency-blind settle: non-INR 400, missing 502;
+  all payment mocks gained currency fidelity), M2-S01-PAY-F3 (surplus
+  audit flag), M2-S01-PAY-F5 (reconcile multiple-captured audit flag).
+- FIXED M2-S01-PAY-H1t (vacuous phantom test: mock lacked order_id so it
+  passed via the F7 binding 400; fixed to full fidelity + mechanism lock).
+- Triage close-out: every S01 spec bullet validated (RLS fail-closed on
+  all tables, preauth pinned, JWT purpose/iss/aud, tv + rotation + reuse
+  + family cap, versioned encryption, private delivery, append-only audit,
+  intent state machine + locks, migrations, workers, exports).
+- Mapped OPEN: M2-S01-M9 malware scanning -> S09, M2-S01-L1 ciphertext
+  transplant -> S08.
+- Ledger total: 29 FIXED (+1 test-only) + 5 FALSE POSITIVES + 2 OPEN.
+- Suite: 299/299 green. Goal status: S01 DONE.
