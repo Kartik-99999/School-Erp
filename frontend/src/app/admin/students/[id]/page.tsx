@@ -427,7 +427,7 @@ export default function StudentProfileDeepDive() {
                     <a
                       href={doc.document_url}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="text-ink-faint hover:text-primary-600"
                     >
                       <Download className="w-4 h-4" />

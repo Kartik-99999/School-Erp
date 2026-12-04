@@ -99,7 +99,8 @@ export default function AdminStaffPage() {
     if (!year) return;
     window.open(
       api.defaults.baseURL + `/payroll/payslip/batch/download?month=${month}&year=${year}`,
-      "_blank"
+      "_blank",
+      "noopener"
     );
   };
 

@@ -1,6 +1,6 @@
 import { withAuth } from "next-auth/middleware";
 import { NextResponse } from "next/server";
-import { getTenantSubdomain } from "@/lib/config";
+import { getTenantSubdomain, tenantMatchesHost } from "@/lib/config";
 
 export default withAuth(
   function middleware(req) {
@@ -12,11 +12,19 @@ export default withAuth(
     }
 
     const role = token.role as string;
+    const host = req.headers.get("host") || "";
 
-    const isBaseDomain = !getTenantSubdomain(req.headers.get("host") || "");
+    const isBaseDomain = !getTenantSubdomain(host);
 
     if (isBaseDomain && role !== "Super Admin" && role !== "Core Team") {
       return NextResponse.redirect(new URL("/unauthorized?reason=subdomain_required", req.url));
+    }
+
+    // Shared-cookie boundary (S11): a tenant session carried to another
+    // school's subdomain (or an unknown host) serves nothing. Platform
+    // sessions roam; the backend remains the final enforcer either way.
+    if (!tenantMatchesHost(host, token.subdomain as string | null | undefined)) {
+      return NextResponse.redirect(new URL("/unauthorized?reason=tenant_mismatch", req.url));
     }
 
     // Route Protection Logic
