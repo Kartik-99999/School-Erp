@@ -73,6 +73,10 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S15-C3 | No container limits | Low | High | FIXED | No memory/CPU bounds anywhere. Per-service mem_limit/cpus; compose validated |
 | M2-S15-C4 | Redis unauthenticated | Medium | High | FIXED | requirepass + URL-embedded auth + fail-fast .env template entry |
 | M2-S16-B1 | Backups never verified | High | High | FIXED | Encrypted dumps existed but no restore was ever proven. Full drill on disposable DBs (dump→encrypt→validate→restore→counts+alembic+app-gate all match); decrypt-validate step added to pg_backup.sh |
+| M2-S18-E1 | E2E suite not in CI | Medium | High | FIXED | All 7 Playwright specs (landing/onboarding/security) ran locally only; the S17 landing blank-page had zero CI coverage. New `e2e` job in ci.yml (PG service + migrated API + chromium + failure traces); YAML parsed, action SHAs match pinned set |
+| M2-S18-FP1 | Trivy backend/.env key | — | High | FALSE POSITIVE | HIGH (private-key) on untracked + gitignored local dev `.env`; key material unique to dev, zero committed PEM blocks, `.env.example` placeholders empty. Gitleaks correctly skips ignored paths (CI scans tracked history) — no scanner blind spot |
+| M2-S18-R1 | Zod GHSA exception | — | High | ACCEPTED RISK (holds) | Re-verified S02 exception: installed versions exact (expo 56.0.24/cli 56.1.27/zod 3.25.76), zero app-code zod imports (Metro cannot bundle it), dev-machine-only input. Expires 2027-06-04, owner on file |
+| M2-S18-C1 | CSP nonce untracked | Low | High | FIXED (S20) | `unsafe-inline` script-src is a documented S11 tradeoff with a comment-only nonce follow-up. Tracked as a governed follow-up in the S20 docs (owner + acceptance), not left as a code comment |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).
