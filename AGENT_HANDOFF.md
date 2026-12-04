@@ -1,7 +1,7 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
-Checkpoint written 2026-12-04. All work below is committed and pushed; CI is
-green on the final SHA.
+Checkpoint written 2026-12-04, updated same day. All work below is committed
+and pushed; CI is green on the final SHA.
 
 ## 1. Original mission
 
@@ -14,8 +14,8 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `84cea2d`
-  (`feat(privacy): tenant data export + handling guide (G20)`)
+- Current branch: `mission/phase3-backend`, HEAD `8a9b23d`
+  (`fix(completeness): dead buttons, fictional dashboard, mock homework URL (G21)`)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -44,7 +44,8 @@ G17 (AWS EC2 re-target, exact-SHA dormant deploy, branch protection on),
 G18 (`/readyz`, verified DR drill + runbook, `/metrics` foundations),
 G19 (perf probe + bcrypt off event loop, 4.9→23.0 logins/s burst),
 G20 (tenant export endpoint + `docs/PRIVACY.md`, no compliance claims),
-G22 (README/SECURITY/CONTRIBUTING/CHANGELOG/TESTING + env accuracy).
+G10-partial (payments + students service modules), G21 (completeness triage +
+dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGELOG/TESTING + env accuracy).
 
 ## 4. Partially completed / remaining goals
 
@@ -74,12 +75,13 @@ G22 (README/SECURITY/CONTRIBUTING/CHANGELOG/TESTING + env accuracy).
 
 ## 6. Evidence
 
-- Backend: **233 passed, 0 failed** (`/tmp/verify312/bin/python -m pytest
-  backend/tests`, ~93s, local PG15). Coverage (greenlet-aware): deps 95,
+- Backend: **236 passed, 0 failed** (`/tmp/verify312/bin/python -m pytest
+  backend/tests`, ~97s, local PG15). Frontend: tsc clean, 15/15 vitest,
+  `next build` green (verified locally for the G21 UI changes). Coverage (greenlet-aware): deps 95,
   auth 86, fees 87, twofa 85, jwt 97, crud_fees 94, preauth 90,
   rls_verify 97, razorpay 85.
-- CI: runs `47229030987` (PR) + `47229022418` (push) — **completed/success**
-  on SHA `84cea2d` (lint, scans, backend 233/233 on PG15 service, frontend
+- CI: runs `47233273325` (PR) + `47233263615` (push) — **completed/success**
+  on SHA `8a9b23d` (lint, scans, backend 233/233 on PG15 service, frontend
   tsc/tests/build, mobile checks, Docker builds).
 - H1 regression test proven fails-without/passes-with (stash check).
 - H2 fresh-DB bring-up verified on disposable `erpcore_h2` (dropped after).

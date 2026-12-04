@@ -8,27 +8,28 @@ completed research or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `84cea2d`, all pushed, CI green (runs 47229030987
-+ 47229022418), suite 233/233, PRs #4–#8 open awaiting OWNER review (you
+`mission/phase3-backend` @ `8a9b23d`, all pushed, CI green (runs 47233273325
++ 47233263615), suite 236/236 + frontend tsc/tests/build green, PRs #4–#8
+open awaiting OWNER review (you
 cannot self-approve; never force-push). Goals done: Phase 0, G01–G09,
-G14–G20 (G19 core), G22. Remaining: G10, G11, G12, G13, G21 (+ G19-rest).
+G14–G22 except G11/G12/G13 (G10 partial with 2 modules, G19 core).
 
 ## Your task
 
 Pick the next goal in this order and execute it fully (inspect → implement →
 test → verify → commit → push → update tracker):
 
-1. **G10-incremental** (recommended): extract ONE domain service module —
-   start with payments (`record_online_payment` + settle/reconcile helpers
-   out of `app/api/v1/endpoints/fees.py` into `app/services/payments.py`)
-   behind the unchanged HTTP API. All 233 tests must stay green; no
-   behavior change. One module per commit.
-2. **G21 triage** (alternative): inventory dead buttons/placeholder flows
-   across frontend + mobile (grep TODO/fake handlers, click through key
-   pages), file the list in `docs/COMPLETENESS_TRIAGE.md`, fix only what is
-   small and safe; leave the rest scoped for G12/G13 sessions.
-3. Do NOT start G11/G12/G13 in this session unless explicitly instructed —
-   each needs a fresh session with browser/device verification.
+1. **G12 frontend quality** (recommended): replace `alert()` feedback
+   (~30 sites, see `docs/COMPLETENESS_TRIAGE.md`) with toasts/inline states,
+   then add error boundaries + loading/empty states per route. Verify in a
+   real browser (headless) against the local stack; keep `tsc`, `npm test`,
+   and `next build` green. One concern per commit.
+2. **G10-continued** (alternative): extract the next service module
+   (admissions or exams) following the proven pattern in
+   `app/services/payments.py` + `app/services/students.py`; keep all 236
+   tests green with zero behavior change.
+3. Do NOT start G11/G13 in this session unless explicitly instructed —
+   each needs a fresh session with device/infra verification.
 
 ## Standing rules
 
