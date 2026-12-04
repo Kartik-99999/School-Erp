@@ -1,8 +1,8 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
 Checkpoint written 2026-12-04, updated same day. All work below is committed
-and pushed through `6b5074b`; CI was running on the new SHAs at handoff —
-confirm green before merging anything.
+and pushed through `df1a4d9`; CI was GREEN on the deep-link SHAs
+(4/4 success incl. `197a7eb`) and running on the G12-rest batch at handoff.
 
 ## 1. Original mission
 
@@ -15,10 +15,10 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `6b5074b`
-  (deep-link batch `b4c53fa`: scheme + linking config + push-tap nav +
-  typed param lists + NoticeDetail noticeId fallback, 17/17 vitest green,
-  tsc clean; prior: offline batch `8c24f05` + `9a92c6c`)
+- Current branch: `mission/phase3-backend`, HEAD `df1a4d9`
+  (G12-rest `05922df`: WebGL-failure still + context-lost handling +
+  gl tuning + drei removal, 17/17 frontend vitest, tsc, build, 3/3
+  landing e2e green — G12 COMPLETE)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -49,8 +49,9 @@ G19 (perf probe + bcrypt off event loop, 4.9→23.0 logins/s burst),
 G20 (tenant export endpoint + `docs/PRIVACY.md`, no compliance claims),
 G10-partial (payments + students service modules), G21 (completeness triage +
 dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGELOG/TESTING + env accuracy),
-G12-partial (toast system, useConfirm x13, error/loading boundaries, reduced
-motion + hero pause, onboarding + landing Playwright e2e green), G13-partial
+G12 (toast system, useConfirm x13, error/loading boundaries, reduced
+motion + hero pause, onboarding + landing Playwright e2e, WebGL-failure
+still + gl tuning + drei removal), G13-partial
 (dev-flag gating, config validation, vitest wired into CI, offline batch:
 connectivity/errors/banner, deep links + push-tap nav + typed param lists).
 
@@ -59,11 +60,10 @@ connectivity/errors/banner, deep links + push-tap nav + typed param lists).
 - G19-rest: attendance/report/CSV/multi-tenant workloads not yet probed.
 - G10-rest: 6 more service modules (admissions, exams, attendance,
   academic-year, comms, payroll) — incremental, one per commit.
-- G12-rest: optional Three.js landing tuning only.
 - G13-rest: device build validation only (needs device/EAS session).
 - NOT STARTED: G11 background queue (large standalone workstream).
-- Recommended next: **G12-rest** Three.js tuning, or **G10-continued**
-  (next service module). G11 + G13 device builds need a fresh session
+- Recommended next: **G10-continued** (next service module: admissions
+  or exams, proven pattern). G11 + G13 device builds need a fresh session
   with infra/device verification.
 
 ## 5. Key files changed (this checkpoint's work on top of prior phases)
