@@ -243,17 +243,25 @@ async def test_password_policy_consistent(env, ac):
         headers=h,
         json={"current_password": PW, "new_password": "short7!"},
     )
-    assert r.status_code == 400 and "between 8 and 72" in r.text
+    assert r.status_code == 400 and "between 8 and 128" in r.text
     r = await ac.post(
         f"{API}/auth/change-password",
         headers=h,
         json={"current_password": PW, "new_password": "x" * 73},
     )
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text  # S04: 73 chars valid under Argon2id
+    # Password change killed the old access token (tv bump) — re-login.
+    h = {"Authorization": f"Bearer {(await _login(ac, env['stu'], 'x' * 73))['access_token']}"}
+    r = await ac.post(
+        f"{API}/auth/change-password",
+        headers=h,
+        json={"current_password": "x" * 73, "new_password": "y" * 129},
+    )
+    assert r.status_code == 400 and "between 8 and 128" in r.text
     r = await ac.post(
         f"{API}/auth/reset-password/confirm", json={"token": "x", "new_password": "123"}
     )
-    assert r.status_code == 400 and "between 8 and 72" in r.text
+    assert r.status_code == 400 and "between 8 and 128" in r.text
     r = await ac.post(
         "/api/v1/schools/signup",
         json={
@@ -264,7 +272,7 @@ async def test_password_policy_consistent(env, ac):
             "admin_password": "short7!",
         },
     )
-    assert r.status_code == 400 and "between 8 and 72" in r.text
+    assert r.status_code == 400 and "between 8 and 128" in r.text
 
 
 async def test_mfa_token_cannot_call_apis(env, ac, owner_session):

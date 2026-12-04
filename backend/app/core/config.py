@@ -127,7 +127,10 @@ class Settings(BaseSettings):
     # Password policy (enforced identically on signup, self-service change,
     # admin reset, and reset-confirm). 72 = bcrypt's byte limit.
     PASSWORD_MIN_LENGTH: int = 8
-    PASSWORD_MAX_LENGTH: int = 72
+    # 128 chars under Argon2id (S04): the old 72-byte cap was bcrypt's
+    # truncation limit, not a policy choice. Clients enforce no password
+    # maxLength, so this is wire-compatible.
+    PASSWORD_MAX_LENGTH: int = 128
 
     # Require confirmed TOTP for School Admin / Super Admin logins. When no TOTP
     # is enrolled, login returns requires_2fa_setup + an MFA token the client

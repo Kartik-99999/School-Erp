@@ -153,3 +153,22 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   ignores: #13/#21 solo Expo SDK 56→58 jumps (matrix rule), #24
   postprocessing 3.x (needs React 19 + fiber 9).
 - All 13 PRs commented and closed; open-PR count is 0.
+
+## S04 password hashing (DONE)
+- passlib (unmaintained) removed; new passwords use Argon2id
+  (argon2-cffi 25.1.0, RFC 9106 t=3/m=64MiB/p=4) with an 8-slot hashing
+  limiter (512MB worst case) + thread offload; bcrypt stays for legacy
+  verify only. Locks updated surgically (.in + both frozen files);
+  pip-audit clean.
+- Legacy semantics preserved bit-for-bit: old stack truncated to 72
+  bytes (proven empirically against bcrypt 3.2.2 + passlib), so legacy
+  verify pre-truncates; creation cap lifted 72 to 128 chars (rejection,
+  never truncation; clients set no maxLength).
+- Login transparently upgrades verified bcrypt hashes to Argon2id ahead
+  of the MFA gates (TOTP/setup-ticket accounts migrate too); races are
+  last-write-wins over valid hashes.
+- Tests: 11 new (format/params, legacy verify + truncation compat,
+  fail-closed unknowns, policy bounds, login upgrade, no-upgrade on
+  failure, 100-byte migration incl. post-upgrade tail sensitivity,
+  5-way concurrent logins, change writes argon2, MFA-gated upgrade) +
+  reset-confirm argon2 assertion; suite 310/310.

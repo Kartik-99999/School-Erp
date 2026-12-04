@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -19,6 +20,7 @@ from app.core.metrics import inc as metrics_inc
 from app.core.security import (
     aget_password_hash,
     averify_password,
+    needs_update,
     validate_password_policy,
 )
 from app.crud.crud_audit import record_audit
@@ -361,6 +363,19 @@ async def login_access_token(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect email or password",
             )
+
+    # Transparent hash upgrade (S04): the password is verified, so a legacy
+    # bcrypt hash is re-hashed to Argon2id with the FULL password now — ahead
+    # of the MFA gates, so TOTP-enrolled accounts migrate too (the upgrade
+    # grants nothing; tokens still require the second factor). Nothing else
+    # is staged yet, so this commit carries only the hash. Concurrent logins
+    # racing here both write valid hashes of the same password (last wins).
+    if needs_update(candidate):
+        await db.execute(
+            text("UPDATE users SET hashed_password = :h WHERE id = :i"),
+            {"h": await aget_password_hash(form_data.password), "i": ident["user_id"]},
+        )
+        await db.commit()
 
     # 2FA gate: if the account has confirmed TOTP, don't issue tokens yet. Return a
     # short-lived MFA challenge that the client exchanges (with a code) at

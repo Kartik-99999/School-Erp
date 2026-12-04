@@ -137,7 +137,7 @@ async def test_forgot_subdomain_scoping(env, ac):
     assert r.status_code == 200 and len(env["sent"]) == 1
 
 
-async def test_reset_confirm_single_use_expiry_and_policy(env, ac):
+async def test_reset_confirm_single_use_expiry_and_policy(env, ac, owner_session):
     await ac.post(f"{API}/auth/forgot-password", json={"email": env["email"]})
     raw = _raw_token(env["sent"])
     # Policy enforced on the new password.
@@ -150,6 +150,13 @@ async def test_reset_confirm_single_use_expiry_and_policy(env, ac):
         f"{API}/auth/reset-password/confirm", json={"token": raw, "new_password": "N3w!Rec0very"}
     )
     assert r.status_code == 200, r.text
+    # S04: reset-confirm writes Argon2id, not bcrypt.
+    stored = (
+        await owner_session.execute(
+            text("SELECT hashed_password FROM users WHERE email = :e"), {"e": env["email"]}
+        )
+    ).scalar()
+    assert stored.startswith("$argon2id$"), stored[:20]
     r = await ac.post(
         f"{API}/auth/login", data={"username": env["email"], "password": "N3w!Rec0very"}
     )
