@@ -145,7 +145,8 @@ async def get_captured_paise(
     captured) payment is NOT money collected and raises. Fail-closed 502 if the
     payment can't be confirmed (webhook treats 5xx as transient and is retried).
     When ``expected_order_id`` is given, the payment must belong to that order
-    (400 otherwise — a permanent mismatch, never retried).
+    (400 otherwise — a permanent mismatch, never retried). The payment
+    currency must be INR (400 on explicit mismatch, 502 when missing).
     """
     try:
         payment = await anyio.to_thread.run_sync(lambda: client.payment.fetch(payment_id))
@@ -163,6 +164,18 @@ async def get_captured_paise(
         )
     if expected_order_id is not None and payment.get("order_id") != expected_order_id:
         raise HTTPException(status_code=400, detail="Payment does not belong to this order.")
+    # Currency consistency (S01-PAY-F10): dues are booked in INR paise, so a
+    # captured payment in any other currency must never settle. Explicit
+    # non-INR is a permanent mismatch (400, never retried); a missing
+    # currency field is unverifiable (502, retried like any gateway wobble).
+    currency = payment.get("currency")
+    if currency is not None and currency != "INR":
+        raise HTTPException(status_code=400, detail=f"Payment currency {currency} is not INR.")
+    if currency is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not verify the captured payment amount with Razorpay.",
+        )
     try:
         return int(payment.get("amount", 0))
     except (TypeError, ValueError):
