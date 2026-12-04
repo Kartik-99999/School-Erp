@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Frontend (Next.js 14 App Router) — multi-stage standalone build.
+# Frontend (Next.js 15 App Router) — multi-stage standalone build.
 # node:24-alpine is multi-arch (ARM64/x86) and matches CI + local dev (Node 24).
 # Build context = frontend/.  Build:
 #   docker build -f frontend/Dockerfile \

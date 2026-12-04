@@ -103,11 +103,10 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: https://api.erpcore.tech/api/v1
           NEXT_PUBLIC_BASE_DOMAIN: erpcore.tech
-      - name: npm audit (report; non-gating)
-        # Informational: remaining high/criticals require a breaking Next 16
-        # major or are dev-only (justified in IMPLEMENTATION_TRACKER.md).
-        # Dependabot files update PRs; this log shows the current state.
-        run: npm audit --audit-level=high || true
+      - name: npm audit gate (fails on unapproved high/critical)
+        # scripts/audit-gate.py compares high/critical findings against
+        # scripts/audit-exceptions.json (advisory-specific, expiring).
+        run: python3 ../scripts/audit-gate.py
 
   mobile:
     name: Mobile (type check + audit)
@@ -128,9 +127,10 @@ jobs:
         run: npx tsc --noEmit
       - name: Unit tests
         run: npm test
-      - name: npm audit (report; non-gating)
-        # Informational (highs are dev-CLI/bundler-only; see tracker).
-        run: npm audit --audit-level=high || true
+      - name: npm audit gate (fails on unapproved high/critical)
+        # Same gate as frontend; the one approved mobile exception (dev-only
+        # zod via @expo/cli) lives in scripts/audit-exceptions.json.
+        run: python3 ../scripts/audit-gate.py
 
   docker:
     name: Docker builds

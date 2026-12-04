@@ -1,0 +1,22 @@
+{
+  "_comment": "Approved dependency-advisory exceptions (S02). The CI audit gate fails on any high/critical advisory NOT listed here, and on any expired entry. Fields per the mission spec: advisory, package, scope, justification, compensating controls, owner, expiry.",
+  "exceptions": [
+    {
+      "advisory": "GHSA-mrhx-c7xc-m3w5",
+      "dirs": ["mobile"],
+      "package": "zod",
+      "installed": "3.25.76",
+      "via": "mobile: expo@56.0.24 > @expo/cli@56.1.27 > zod",
+      "severity": "high",
+      "scope": "mobile devDependencies tree only. @expo/cli is the local dev server/bundler; it is never imported by app code and never shipped in production bundles (verified: expo export succeeds and the bundle contains only app imports).",
+      "justification": "Memory-exhaustion DoS while validating oversized constrained collections. Requires attacker-controlled input to a zod schema; here zod validates only developer-owned project config and CLI flags on the dev machine. No untrusted input path exists. Fixed upstream only in zod 4.6.6+; @expo/cli 56/57 pin zod ^3 (57.0.32 still ^3), and 56.0.24 is the last SDK-56 patch, so no in-SDK fix exists. @expo/cli 57 dropped zod, so the next Expo SDK upgrade retires this exception.",
+      "compensating_controls": [
+        "CI audit gate (scripts/audit-gate.py) fails on any NEW unapproved high/critical advisory",
+        "Re-evaluate at the next Expo SDK upgrade (S03 follow-up)",
+        "Dev machines only; production bundles unaffected by construction"
+      ],
+      "owner": "repo maintainers (granted in mission/security-assurance-v2, S02)",
+      "expires": "2027-06-04"
+    }
+  ]
+}
