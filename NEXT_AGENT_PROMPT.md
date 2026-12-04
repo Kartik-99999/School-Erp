@@ -8,26 +8,25 @@ completed research or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `7c52893`, all pushed (CI GREEN on deep-link
-SHAs 4/4 incl. `197a7eb`; running on G10 batches at handoff — confirm:
-`gh run list --branch mission/phase3-backend`), suite 237/237 + frontend
-17/17 vitest + tsc + build + 3/3 landing e2e + mobile 17/17 vitest green,
-PRs #4–#8 open awaiting OWNER review (you cannot self-approve; never
-force-push). Goals done: Phase 0, G01–G10, G12, G14–G22 except G11/G13-rest
-(G13 partial incl. offline batch + deep links, G19 core).
+`mission/phase3-backend` @ `61a1eaa`, all pushed (CI GREEN on G10-era PR
+run; running on G19 batch at handoff — confirm: `gh run list --branch
+mission/phase3-backend`), suite 238/238 + frontend 17/17 vitest + tsc +
+build + 3/3 landing e2e + mobile 17/17 vitest green, PRs #4–#8 open
+awaiting OWNER review (you cannot self-approve; never force-push). Goals
+done: Phase 0, G01–G10, G12, G14–G22 except G11/G13-rest (G13 partial
+incl. offline batch + deep links).
 
 ## Your task
 
 Pick the next goal in this order and execute it fully (inspect → implement →
 test → verify → commit → push → update tracker):
 
-1. **G19-rest** (recommended): extend `perf_probe.py` to attendance /
-   report / CSV / multi-tenant workloads; measure, optimize real
-   bottlenecks only. Do not invent capacity claims.
-2. **G11** (alternative, needs a fresh session): background queue for
-   bulk messaging/CSV/reports/PDFs — bounded retries, idempotency,
-   monitoring; must fit existing infra (no new paid services).
-3. **G13-rest**: device build validation only — needs a session with
+1. **G11** (recommended, needs a fresh session): PG-backed background
+   queue (no Redis infra in repo — see handoff recon) for broadcast
+   fan-out, CSV import, register/report PDFs; bounded retries,
+   idempotency, monitoring, worker verification. First candidates from
+   G19: register-PDF ~1.9s, CSV x20 ~7.4s.
+2. **G13-rest**: device build validation only — needs a session with
    EAS/device access; do not claim store readiness without real checks.
 3. **G10-continued** (alternative): extract the next service module
    (admissions or exams) following the proven pattern in

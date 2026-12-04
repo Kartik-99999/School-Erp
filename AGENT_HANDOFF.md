@@ -1,9 +1,9 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
 Checkpoint written 2026-12-04, updated same day. All work below is committed
-and pushed through `7c52893`; CI was GREEN on the deep-link SHAs
-(4/4 success incl. `197a7eb`) and running on the G10 batches at
-handoff — confirm green before merging anything.
+and pushed through `61a1eaa`; CI was GREEN on the G10-era PR run
+and running on the G19 batch at handoff — confirm green before
+merging anything.
 
 ## 1. Original mission
 
@@ -16,9 +16,9 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `7c52893`
-  (G10 COMPLETE 8/8: + attendance `da58cd9`, academic-years `e530154`,
-  payroll `1e08a86`, communications `681f046`; 237/237 green each)
+- Current branch: `mission/phase3-backend`, HEAD `61a1eaa`
+  (G19 COMPLETE `8453b04`: extended probes + batched register +
+  register-PDF test; 238/238 green. Prior: G10 8/8 complete)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -45,7 +45,8 @@ G15 (all 9 critical modules ≥85% coverage),
 G16 (independent subagent review; all 17 findings fixed),
 G17 (AWS EC2 re-target, exact-SHA dormant deploy, branch protection on),
 G18 (`/readyz`, verified DR drill + runbook, `/metrics` foundations),
-G19 (perf probe + bcrypt off event loop, 4.9→23.0 logins/s burst),
+G19 (perf probe + bcrypt off event loop + attendance/PDF/CSV/multi-tenant
+probes + batched register fetch, 4.9→24.0 logins/s burst),
 G20 (tenant export endpoint + `docs/PRIVACY.md`, no compliance claims),
 G10 (all 8 service modules: payments, students, admissions, exams,
 attendance, academic-years, payroll, communications), G21 (completeness triage +
@@ -58,12 +59,15 @@ connectivity/errors/banner, deep links + push-tap nav + typed param lists).
 
 ## 4. Partially completed / remaining goals
 
-- G19-rest: attendance/report/CSV/multi-tenant workloads not yet probed.
 - G13-rest: device build validation only (needs device/EAS session).
 - NOT STARTED: G11 background queue (large standalone workstream).
-- G19-rest: attendance/report/CSV/multi-tenant workloads not yet probed.
-- Recommended next: **G11** (needs fresh session + infra verification)
-  or **G19-rest** probe extensions. G13 device builds need EAS/device.
+- G11 recon (done): NO Redis infra in repo (no compose; `redis` pip dep
+  serves only slowapi's optional REDIS_URL). Only BackgroundTasks use is
+  the broadcast fan-out. PG-backed queue (SKIP LOCKED) fits existing
+  infra; G19 flagged register-PDF (~1.9s) + CSV import (~7.4s/20 rows)
+  as first backgrounding candidates.
+- Recommended next: **G11** (needs fresh session + worker verification).
+  G13 device builds need EAS/device.
 
 ## 5. Key files changed (this checkpoint's work on top of prior phases)
 
