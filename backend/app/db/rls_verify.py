@@ -306,10 +306,18 @@ async def verify_rls_enforced(engine) -> None:
                 {"t": bogus},
             )
             try:
-                # t comes from the fixed literal tuple below, never from
-                # input; identifiers cannot be bind parameters. (B608.)
-                for t in ("schools", "students", "refresh_tokens"):
-                    stmt = text(f'SELECT count(*) FROM public."{t}"')  # nosec B608
+                # One hardcoded statement per probed table (identifiers
+                # cannot be bind parameters, and interpolated text() trips
+                # SAST gates — the fixed triple keeps it greppable).
+                probes = (
+                    ("schools", text('SELECT count(*) FROM public."schools"')),
+                    ("students", text('SELECT count(*) FROM public."students"')),
+                    (
+                        "refresh_tokens",
+                        text('SELECT count(*) FROM public."refresh_tokens"'),
+                    ),
+                )
+                for t, stmt in probes:
                     n = (await probe.execute(stmt)).scalar()
                     if n:
                         raise RuntimeError(
