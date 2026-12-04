@@ -343,6 +343,7 @@ def test_admin_mfa_required_in_production_unless_overridden(monkeypatch):
     from app.core.config import Settings
 
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
     monkeypatch.delenv("REQUIRE_ADMIN_MFA", raising=False)
     assert Settings().require_admin_mfa is True
     monkeypatch.setenv("REQUIRE_ADMIN_MFA", "false")
@@ -415,6 +416,7 @@ def test_production_requires_rs256(monkeypatch):
     from app.core.config import Settings
 
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
     monkeypatch.setenv("JWT_ALGORITHM", "HS256")
     try:
         Settings()

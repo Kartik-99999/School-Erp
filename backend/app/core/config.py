@@ -199,6 +199,12 @@ class Settings(BaseSettings):
                 "JWT_ALGORITHM must be RS256 in production — the HS256 fallback "
                 "(symmetric SECRET_KEY) is dev-only."
             )
+        if self.require_rls and not (self.REDIS_URL or "").strip():
+            raise ValueError(
+                "REDIS_URL is required in production — without shared rate-limit "
+                "storage, each gunicorn worker/container counts independently "
+                "and per-IP limits silently multiply. Configure Redis."
+            )
         return self
 
     @property
