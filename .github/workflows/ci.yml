@@ -247,6 +247,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      # Zizmor uploads SARIF via the nested CodeQL action; without this the
+      # upload 403s on push events ("Resource not accessible by integration").
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -330,6 +333,14 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - name: Upload backend Trivy SARIF
+        # The sarif file is the only record of backend findings (the table
+        # step below never runs when this gate fails) — keep it debuggable.
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trivy-backend-sarif
+          path: trivy-backend.sarif
       - name: Trivy frontend image
         uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
         with:
