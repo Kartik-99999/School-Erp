@@ -2,15 +2,10 @@
 import React, { useState, useEffect } from "react";
 import {
   Megaphone,
-  Calendar,
   FileText,
   Bell,
   Image as ImageIcon,
   Download,
-  Heart,
-  MessageCircle,
-  Share2,
-  Filter,
 } from "lucide-react";
 import api from "@/lib/axios";
 import { formatDistanceToNow } from "date-fns";
@@ -20,7 +15,10 @@ export default function StudentFeedPage() {
   const [feedItems, setFeedItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const tags = ["All", "Circular", "Notice", "Resources", "Announcement", "Gallery"];
+  // Backend notice categories today: Notice | Circular. Tags beyond these
+  // would always filter to an empty list, so they stay out until the API
+  // serves galleries/resources/announcements here.
+  const tags = ["All", "Notice", "Circular"];
 
   useEffect(() => {
     const fetchNotices = async () => {
@@ -28,15 +26,15 @@ export default function StudentFeedPage() {
         const res = await api.get("/communication/notices?target=Students");
         const notices = res.data.data.map((n: any) => ({
           id: n.id,
-          type: "Notice", // Mapped from backend target_audience or static
+          type: n.category || "Notice",
           author: "Admin Department",
           date: formatDistanceToNow(new Date(n.created_at), { addSuffix: true }),
           title: n.title,
           desc: n.body,
           images: [],
-          likes: 0,
-          comments: 0,
-          attachments: n.attachment_url ? [{ name: "Attachment", size: "Unknown" }] : [],
+          attachments: n.attachment_url
+            ? [{ name: "Attachment", url: n.attachment_url }]
+            : [],
         }));
         setFeedItems(notices);
       } catch (err) {
@@ -92,9 +90,6 @@ export default function StudentFeedPage() {
           <h2 className="text-2xl font-bold text-ink">School Feed</h2>
           <p className="text-ink-muted mt-1">Updates, galleries, and resources from your school.</p>
         </div>
-        <button className="p-2 border border-border rounded-xl text-ink-muted hover:bg-surface flex items-center gap-2 px-4 shadow-sm bg-surface-card">
-          <Filter className="w-4 h-4" /> Filter
-        </button>
       </div>
 
       {/* Tags Slider */}
@@ -147,11 +142,15 @@ export default function StudentFeedPage() {
             </div>
 
             {/* Attachments */}
-            {item.attachments && (
+            {item.attachments && item.attachments.length > 0 && (
               <div className="px-6 pb-4">
                 {item.attachments.map((att: any, i: number) => (
-                  <div
+                  <a
                     key={i}
+                    href={att.url}
+                    download
+                    target="_blank"
+                    rel="noreferrer"
                     className="flex items-center justify-between p-4 bg-surface border border-border rounded-card hover:bg-surface transition-colors cursor-pointer group"
                   >
                     <div className="flex items-center gap-3">
@@ -162,11 +161,11 @@ export default function StudentFeedPage() {
                         <p className="text-sm font-bold text-ink group-hover:text-primary-600 transition-colors">
                           {att.name}
                         </p>
-                        <p className="text-xs text-ink-muted">{att.size} • PDF</p>
+                        <p className="text-xs text-ink-muted">Tap to download</p>
                       </div>
                     </div>
                     <Download className="w-5 h-5 text-ink-faint group-hover:text-primary-600" />
-                  </div>
+                  </a>
                 ))}
               </div>
             )}
@@ -197,20 +196,6 @@ export default function StudentFeedPage() {
               </div>
             )}
 
-            {/* Social Actions */}
-            <div className="px-6 py-4 border-t border-border flex items-center gap-6 bg-surface/50">
-              <button className="flex items-center gap-2 text-ink-muted hover:text-rose-500 transition-colors group">
-                <Heart className="w-5 h-5 group-hover:fill-rose-500" />
-                <span className="text-sm font-bold">{item.likes}</span>
-              </button>
-              <button className="flex items-center gap-2 text-ink-muted hover:text-blue-500 transition-colors group">
-                <MessageCircle className="w-5 h-5 group-hover:fill-blue-500" />
-                <span className="text-sm font-bold">{item.comments}</span>
-              </button>
-              <button className="flex items-center gap-2 text-ink-muted hover:text-ink transition-colors ml-auto">
-                <Share2 className="w-5 h-5" />
-              </button>
-            </div>
           </div>
         ))}
         {filteredFeed.length === 0 && (

@@ -238,3 +238,99 @@ async def test_csv_import_admits_and_reports(svc, ac, owner_session):
         )
     ).scalar()
     assert n == 2  # fixture student + the imported one
+
+
+async def test_homework_file_submit_stores_real_upload(svc, ac, owner_session, monkeypatch):
+    """G21: homework submit uploads the actual file (validated, private
+    storage) instead of recording a mock URL; empty submits 400."""
+    from app.core.security import get_password_hash
+
+    s = owner_session
+    suf = svc["suf"]
+    sch = svc["school"]
+    r_teach = (
+        await s.execute(
+            text("INSERT INTO roles (school_id, name) VALUES (:s, 'Teacher') RETURNING id"),
+            {"s": sch},
+        )
+    ).scalar()
+    tu = (
+        await s.execute(
+            text(
+                "INSERT INTO users (school_id, email, hashed_password, role_id)"
+                " VALUES (:s, :e, :p, :r) RETURNING id"
+            ),
+            {"s": sch, "e": f"t-{suf}@x.com", "p": get_password_hash(PW), "r": r_teach},
+        )
+    ).scalar()
+    staff = (
+        await s.execute(
+            text(
+                "INSERT INTO staff (school_id, user_id, first_name, last_name)"
+                " VALUES (:s, :u, 'T', 'E') RETURNING id"
+            ),
+            {"s": sch, "u": tu},
+        )
+    ).scalar()
+    subj = (
+        await s.execute(
+            text("INSERT INTO subjects (school_id, name) VALUES (:s, 'HwSub') RETURNING id"),
+            {"s": sch},
+        )
+    ).scalar()
+    hw = (
+        await s.execute(
+            text(
+                "INSERT INTO homework (school_id, academic_year_id, class_id, section_id,"
+                " subject_id, teacher_id, title, due_date)"
+                " VALUES (:s, CAST(:ay AS uuid), CAST(:c AS uuid),"
+                " (SELECT id FROM sections WHERE school_id = :s LIMIT 1),"
+                " :sub, :t, 'HW1', '2026-06-01') RETURNING id"
+            ),
+            {"s": sch, "ay": svc["ay"], "c": svc["class_a"], "sub": subj, "t": staff},
+        )
+    ).scalar()
+    await s.commit()
+    try:
+        # Student login for the fixture student.
+        r = await ac.post(f"{API}/auth/login", data={"username": f"s1-{suf}@x.com", "password": PW})
+        assert r.status_code == 200, r.text
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        import app.utils.cloudinary as cloud
+
+        monkeypatch.setattr(
+            cloud, "upload_private", lambda content, folder: ("k/hw.txt", "https://cdn/hw.txt")
+        )
+        # Real file upload path.
+        r = await ac.post(
+            f"{API}/academics/homework/{hw}/submit",
+            headers=h,
+            files={"file": ("hw.txt", b"my answers", "text/plain")},
+        )
+        assert r.status_code == 200, r.text
+        await owner_session.rollback()
+        url = (
+            await owner_session.execute(
+                text("SELECT file_url FROM homework_submissions WHERE homework_id = :w"),
+                {"w": hw},
+            )
+        ).scalar()
+        assert url == "https://cdn/hw.txt" and "dummy" not in url
+        # Empty submit (no file, no URL) is rejected.
+        r = await ac.post(f"{API}/academics/homework/{hw}/submit", headers=h, data={})
+        assert r.status_code == 400, r.text
+        # Link-based submit still works.
+        r = await ac.post(
+            f"{API}/academics/homework/{hw}/submit",
+            headers=h,
+            data={"file_url": "https://docs.example.com/hw"},
+        )
+        assert r.status_code == 200, r.text
+    finally:
+        await s.execute(text("DELETE FROM homework_submissions WHERE homework_id = :w"), {"w": hw})
+        await s.execute(text("DELETE FROM homework WHERE id = :w"), {"w": hw})
+        await s.execute(text("DELETE FROM subjects WHERE id = :b"), {"b": subj})
+        await s.execute(text("DELETE FROM staff WHERE id = :t"), {"t": staff})
+        await s.execute(text("DELETE FROM users WHERE id = :u"), {"u": tu})
+        await s.execute(text("DELETE FROM roles WHERE id = :r"), {"r": r_teach})
+        await s.commit()
