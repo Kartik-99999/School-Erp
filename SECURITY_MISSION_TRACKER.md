@@ -359,6 +359,44 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - `docs/RELEASE_CHECKLIST.md`: pre-merge, bring-up, rollback, post-deploy.
 - Consolidated PR #25 open (mission branch → main), single PR per spec.
 
+## Mission 3 G01–G10 final hardening (DONE, on PR #25 — no new branch)
+
+Independent audit (85/100) listed 10 goals; all resolved on
+`mission/security-assurance-v2` (suites 487 + 35 + 19 + 8 = 549):
+
+- G01: MFA tickets pin step-1 tv + role; step-2 rejects any drift
+  (reset/change/role/tenant/deactivation/MFA all bump tv); pre-binding
+  tickets fail closed. 11 lifecycle tests incl. deterministic concurrency.
+- G02: mid-flow MFA disable/admin-reset now 401s instead of minting
+  tokens with no code check. Mint audit: login/refresh/verify only,
+  refresh uses live tv, reset mints nothing, no alternate paths.
+- G03: exceptions need explicit non-weasel approval + exact package +
+  lockfile version + valid expiry + strict schema; trivy sidecar +
+  trivy-gate.py with identical governance + CI step. Gates now honestly
+  FAIL on the 4 pending entries (owner-blocked, recorded, not bypassed).
+- G04: dummy verify short-circuit removed; Argon2id policy-matched dummy
+  (measured 26.3 vs 26.4ms, ratio 0.997); 7 tests incl. stash-control
+  negative proof + enumeration uniformity review.
+- G05: 13/13 columns verified bound-to-self + TARGETS pinned; prod
+  rejects unbound ciphertext; --unbind rollback mode; disposable-DB
+  migration e2e; AEAD/key-separation evaluated as justified residuals.
+- G06: proxy-trust via gunicorn.conf.py (expose-only topology pinned);
+  REDIS_URL required in prod; 9 misconfiguration-rejection tests; TLS/
+  cookies/roles re-verified; gunicorn --check-config green.
+- G07: NIST 800-63B screening (offline denylist + HIBP k-anonymity, 5-char
+  prefix only, cached, outage-degrading); single choke point, all 4
+  set-paths; 9 tests; lifetimes reviewed sound.
+- G08: 251 routes inventoried; 6 DEFINER fns least-privilege; bypass
+  boundaries verified; no role-reassignment endpoint; financial BOLA
+  matrix (receipts/dues × 6 roles × 2 schools) added.
+- G09: pagination/skip caps, ISBN 502 hardening, body-cap pin, mass
+  assignment/SQLi/XSS/uploads/CSRF verified clean; 7 adversarial tests.
+- G10: 10/10 actions SHA-pinned, 5 engines pinned, both images 0
+  HIGH/CRITICAL, deploy = exact-SHA on-host + CI SBOM. Unfixed, reported
+  separately: zod HIGH + phantom MED/LOW trio (all governed-pending).
+- Pre-existing s12 async suite flake observed twice (order-dependent,
+  unrelated paths, green on rerun) — noted, not masked, left for owner.
+
 ## Final corrections F1–F10 (DONE, on PR #25 — no new branch per instructions)
 
 Independent audit confirmed 443 tests and substantial improvements, then

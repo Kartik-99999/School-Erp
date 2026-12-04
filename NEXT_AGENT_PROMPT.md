@@ -9,16 +9,18 @@ completed work or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, all pushed. Final evidence:
-backend 418/418 (junit), gates clean, FE 35/35 + build, mobile 19/19,
-e2e 8/8, RLS green, head 0011, no unresolved critical/high
-(`SECURITY_FINDINGS.md`). Corrections F1–F10 done on the same branch;
-owner-action comment posted on PR #25.
+backend 487/487 (junit), gates clean, FE 35/35 + build, mobile 19/19,
+e2e 8/8, RLS green, head 0011, no unresolved critical/high except 4
+owner-blocked exception attestations (`SECURITY_FINDINGS.md`). Mission 3
+G01–G10 done on the same branch; owner-action comments posted on PR #25.
 
 ## Your task (in order)
 
-1. Confirm CI green on PR #25 (`gh pr checks 25`); fix only genuine
-   regressions attributable to this branch — never weaken a gate or a test
-   to get green.
+1. Confirm CI state on PR #25 (`gh pr checks 25`): EXPECTED is mobile +
+   security jobs red (pending owner attestations — honest G03 enforcement)
+   with backend/frontend/e2e/docker green. Fix only genuine regressions
+   attributable to this branch — never weaken a gate or a test to get
+   green, and never attest exceptions yourself.
 2. Nudge the OWNER for review + merge (you cannot self-approve; never
    force-push). After merge, verify `main` CI once.
 3. Shepherd staging via `docs/RELEASE_CHECKLIST.md` up to — but never past —

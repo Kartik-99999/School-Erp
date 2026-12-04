@@ -1,10 +1,13 @@
-# AGENT_HANDOFF.md — Mission 2 COMPLETE + final corrections F1–F10 DONE
+# AGENT_HANDOFF.md — Mission 2 + F1–F10 + Mission 3 G01–G10 DONE
 
-Checkpoint written 2026-12-04, updated same day for the independent-audit
-corrections. All work is on `mission/security-assurance-v2`; one
+Checkpoint written 2026-12-04, updated same day for Mission 3 final
+hardening. All work is on `mission/security-assurance-v2`; one
 consolidated PR [#25](https://github.com/Kartik-99999/School-Erp/pull/25)
-→ `main` is open. All commits pushed. CI re-running (trivy-action v0.36.0
-upgrade needs its first green) — confirm green before merge.
+→ `main` is open. All commits pushed.
+EXPECTED CI STATE: mobile + security jobs FAIL until the owner attests the
+4 governed exceptions (G03 design — honest enforcement, not breakage).
+Everything else must be green; if backend/frontend/e2e/docker fail, that is
+a real regression — investigate, do not bypass.
 
 ## 1. Mission + result
 
@@ -18,10 +21,16 @@ from 8.8/10 toward 9.5+/10. Result: every goal DONE with evidence —
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (origin = School-Erp).
 - Branch: `mission/security-assurance-v2` (from `main @ 0ca4663`).
   HEAD: S20 docs commit (see `git log --oneline -3`). PR #25 open.
-- Suites (final, observed): backend **418/418** (junit, 0 skipped),
+- Suites (final, observed): backend **487/487** (junit, 0 skipped),
   ruff/black/isort clean; frontend **35/35** + tsc + `next build`;
   mobile **19/19** + tsc; Playwright **8/8**; RLS green; alembic head `0011`.
-  Total 480 (audit's 443 was the pre-corrections count).
+  Total 549. Mission 3 added: lifecycle 11, timing 7, screening 9,
+  safeguards 9, adversarial 7, crypto-g05 5, audit-gate +10, trivy-gate 9,
+  s06 +2.
+- Mission 3 G01–G10: MFA binding, fail-closed verify, governed exceptions,
+  timing fix, crypto enforcement+migration, prod safeguards, NIST screening,
+  authz audit + BOLA matrix, adversarial caps/hardening, supply-chain
+  verification. Ledger rows M3-G*. Owner-blocked: 4 exception attestations.
 - Corrections F1–F10 (same branch, no new PR): trivy-action v0.36.0,
   fail-closed audit-gate + 20 tests, canonical RLS verifier + 11 negative
   tests, crypto boundary pin, CSP nonces + force-dynamic (prod-validated),
