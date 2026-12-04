@@ -8,13 +8,13 @@ completed research or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `df1a4d9`, all pushed (CI GREEN on deep-link
-SHAs 4/4 incl. `197a7eb`; running on G12-rest at handoff — confirm:
+`mission/phase3-backend` @ `4507982`, all pushed (CI GREEN on deep-link
+SHAs 4/4 incl. `197a7eb`; running on G12-rest + G10 at handoff — confirm:
 `gh run list --branch mission/phase3-backend`), suite 237/237 + frontend
 17/17 vitest + tsc + build + 3/3 landing e2e + mobile 17/17 vitest green,
 PRs #4–#8 open awaiting OWNER review (you cannot self-approve; never
 force-push). Goals done: Phase 0, G01–G09, G12, G14–G22 except G11/G13-rest
-(G10 partial with 2 modules, G13 partial incl. offline batch + deep links,
+(G10 partial with 4 modules, G13 partial incl. offline batch + deep links,
 G19 core).
 
 ## Your task
@@ -23,9 +23,9 @@ Pick the next goal in this order and execute it fully (inspect → implement →
 test → verify → commit → push → update tracker):
 
 1. **G10-continued** (recommended): extract the next service module
-   (admissions or exams) following the proven pattern in
-   `app/services/payments.py` + `app/services/students.py`; keep all 237
-   tests green with zero behavior change. One module per commit.
+   (attendance, then academic-year/comms/payroll) following the proven
+   pattern in `app/services/`; keep all 237 tests green with zero behavior
+   change. One module per commit.
 2. **G13-rest**: device build validation only — needs a session with
    EAS/device access; do not claim store readiness without real checks.
 3. **G10-continued** (alternative): extract the next service module

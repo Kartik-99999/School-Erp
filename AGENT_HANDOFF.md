@@ -1,8 +1,9 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
 Checkpoint written 2026-12-04, updated same day. All work below is committed
-and pushed through `df1a4d9`; CI was GREEN on the deep-link SHAs
-(4/4 success incl. `197a7eb`) and running on the G12-rest batch at handoff.
+and pushed through `4507982`; CI was GREEN on the deep-link SHAs
+(4/4 success incl. `197a7eb`) and running on G12-rest + G10 batches at
+handoff — confirm green before merging anything.
 
 ## 1. Original mission
 
@@ -15,10 +16,9 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `df1a4d9`
-  (G12-rest `05922df`: WebGL-failure still + context-lost handling +
-  gl tuning + drei removal, 17/17 frontend vitest, tsc, build, 3/3
-  landing e2e green — G12 COMPLETE)
+- Current branch: `mission/phase3-backend`, HEAD `4507982`
+  (G10: admissions `ca684b6` + exams `92899b9` services, 237/237 green;
+  prior G12-rest `05922df` — G12 COMPLETE)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -47,7 +47,7 @@ G17 (AWS EC2 re-target, exact-SHA dormant deploy, branch protection on),
 G18 (`/readyz`, verified DR drill + runbook, `/metrics` foundations),
 G19 (perf probe + bcrypt off event loop, 4.9→23.0 logins/s burst),
 G20 (tenant export endpoint + `docs/PRIVACY.md`, no compliance claims),
-G10-partial (payments + students service modules), G21 (completeness triage +
+G10-partial (payments + students + admissions + exams service modules), G21 (completeness triage +
 dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGELOG/TESTING + env accuracy),
 G12 (toast system, useConfirm x13, error/loading boundaries, reduced
 motion + hero pause, onboarding + landing Playwright e2e, WebGL-failure
@@ -58,12 +58,12 @@ connectivity/errors/banner, deep links + push-tap nav + typed param lists).
 ## 4. Partially completed / remaining goals
 
 - G19-rest: attendance/report/CSV/multi-tenant workloads not yet probed.
-- G10-rest: 6 more service modules (admissions, exams, attendance,
-  academic-year, comms, payroll) — incremental, one per commit.
+- G10-rest: 4 more service modules (attendance, academic-year, comms,
+  payroll) — incremental, one per commit.
 - G13-rest: device build validation only (needs device/EAS session).
 - NOT STARTED: G11 background queue (large standalone workstream).
-- Recommended next: **G10-continued** (next service module: admissions
-  or exams, proven pattern). G11 + G13 device builds need a fresh session
+- Recommended next: **G10-continued** (next service module: attendance,
+  proven pattern). G11 + G13 device builds need a fresh session
   with infra/device verification.
 
 ## 5. Key files changed (this checkpoint's work on top of prior phases)
