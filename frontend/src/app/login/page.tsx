@@ -7,7 +7,7 @@ import { getTenantSubdomain } from "@/lib/config";
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 
 export default async function LoginPage() {
-  const headersList = headers();
+  const headersList = await headers();
   const subdomain = getTenantSubdomain(headersList.get("host") || "");
 
   // Platform / Core-Team login lives on the base domain (and any non-tenant host).
