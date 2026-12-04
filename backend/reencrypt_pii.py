@@ -70,7 +70,7 @@ def classify_value(raw: str, prefix: str, context: str = ""):
         except Exception as e:  # noqa: BLE001 — reported, row untouched
             return "failed", f"{type(e).__name__}: {e}"
         if payload.startswith("CTX1:"):
-            bound_ctx = payload[len("CTX1:"):].split("\x00", 1)[0]
+            bound_ctx = payload[len("CTX1:") :].split("\x00", 1)[0]
             if context and bound_ctx != context:
                 return "failed", f"transplanted from {bound_ctx or '?'} — manual review"
             val = payload.split("\x00", 1)[1]

@@ -53,9 +53,7 @@ def _db(script: str) -> str:
 
 
 def upgrade() -> None:
-    _db(
-        "ALTER TABLE public.two_factor_secrets ADD COLUMN IF NOT EXISTS last_used_step BIGINT"
-    )
+    _db("ALTER TABLE public.two_factor_secrets ADD COLUMN IF NOT EXISTS last_used_step BIGINT")
 
 
 def downgrade() -> None:
