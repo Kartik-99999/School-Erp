@@ -29,7 +29,7 @@ from app.api import deps
 from app.api.v1.endpoints.auth import _issue_login_tokens, _scope_preauthed_session
 from app.core import twofa
 from app.core.config import settings
-from app.core.jwt import verify_mfa_token_payload
+from app.core.jwt import verify_mfa_setup_token_payload, verify_mfa_token_payload
 from app.core.limiter import limiter
 from app.core.security import averify_password
 from app.crud.crud_audit import record_audit
@@ -75,7 +75,9 @@ async def _enrollment_user(request: Request, db: AsyncSession = Depends(deps.get
     if token_data is not None:
         await deps.set_tenant_context_or_bypass(db, token_data)
     else:
-        mfa = verify_mfa_token_payload(raw)
+        # Setup tickets ONLY (mfa_setup purpose): a login-challenge token must
+        # not enroll, just as a setup ticket must not verify (S01 auth-F1).
+        mfa = verify_mfa_setup_token_payload(raw)
         if not mfa or not mfa.get("sub"):
             raise HTTPException(status_code=401, detail="Not authenticated")
         try:

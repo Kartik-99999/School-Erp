@@ -383,7 +383,7 @@ async def login_access_token(
             status_code=status.HTTP_200_OK,
             content={
                 "requires_2fa_setup": True,
-                "mfa_token": create_mfa_token(ident["user_id"], ident["school_id"]),
+                "mfa_token": create_mfa_token(ident["user_id"], ident["school_id"], for_setup=True),
                 "token_type": "mfa",
             },
         )

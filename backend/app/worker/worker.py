@@ -49,6 +49,20 @@ async def run_one(db: AsyncSession, worker_id: str) -> bool:
     return True
 
 
+def create_worker_engine():
+    """Worker DB engine. Uses the app-role connection (RLS enforced), never
+    the owner URI (owners bypass RLS, which made the queue's tenant scoping
+    theater). Inherits the production fail-fast: with no APP_DB_USER
+    configured in production it raises instead of running unisolated."""
+    # Same PgBouncer rule as app/db/session.py: under transaction pooling,
+    # asyncpg's prepared-statement cache must be off (deploy sets
+    # DB_PGBOUNCER=true and routes the worker through pgbouncer).
+    connect_args: dict = {}
+    if settings.DB_PGBOUNCER:
+        connect_args["statement_cache_size"] = 0
+    return create_async_engine(settings.app_database_uri, connect_args=connect_args)
+
+
 async def run_loop(
     stop: asyncio.Event,
     worker_id: str,
@@ -58,13 +72,7 @@ async def run_loop(
 ) -> int:
     """Main loop. Returns the number of jobs processed. idle_exit returns on
     the first empty poll (for --once smoke runs, which must not hang)."""
-    # Same PgBouncer rule as app/db/session.py: under transaction pooling,
-    # asyncpg's prepared-statement cache must be off (deploy sets
-    # DB_PGBOUNCER=true and routes the worker through pgbouncer).
-    connect_args: dict = {}
-    if settings.DB_PGBOUNCER:
-        connect_args["statement_cache_size"] = 0
-    engine = create_async_engine(settings.async_database_uri, connect_args=connect_args)
+    engine = create_worker_engine()
     Session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
     processed = 0
     try:

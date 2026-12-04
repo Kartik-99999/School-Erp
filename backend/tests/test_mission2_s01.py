@@ -1,0 +1,162 @@
+"""Mission 2 / S01 differential-audit regression tests.
+
+Each test pins one independently confirmed Mission 1 finding so it can never
+silently regress. Pure unit tests (no DB) unless noted.
+"""
+
+import uuid
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import settings
+from app.main import app
+from app.worker.worker import create_worker_engine
+
+API = settings.API_V1_STR
+
+
+async def _reachable(uri: str) -> bool:
+    eng = create_async_engine(uri)
+    try:
+        async with eng.connect() as c:
+            await c.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+    finally:
+        await eng.dispose()
+
+
+@pytest_asyncio.fixture
+async def owner_session():
+    uri = settings.async_database_uri
+    if not await _reachable(uri):
+        pytest.skip("DB not reachable for S01 endpoint regression tests")
+    engine = create_async_engine(uri)
+    Session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    async with Session() as s:
+        yield s
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def admin_no_totp(owner_session):
+    """School Admin login without enrolled TOTP; cleaned up afterwards."""
+    from app.core.security import get_password_hash
+    from app.models.school import School
+    from app.models.users import Role, User
+
+    s = owner_session
+    slug = f"s01-{uuid.uuid4().hex[:8]}"
+    email = f"s01-{slug}@example.com"
+    password = "Sup3rSecret!2"
+    school = School(name=f"S01 {slug}", subdomain=slug, status="Trial")
+    s.add(school)
+    await s.flush()
+    role = Role(school_id=school.id, name="School Admin", permissions={"all": True})
+    s.add(role)
+    await s.flush()
+    user = User(
+        school_id=school.id,
+        email=email,
+        hashed_password=get_password_hash(password),
+        role_id=role.id,
+        is_active=True,
+    )
+    s.add(user)
+    await s.commit()
+    yield {"email": email, "password": password, "sid": school.id, "rid": role.id, "uid": user.id}
+    await s.execute(text("DELETE FROM audit_logs WHERE actor_email = :e"), {"e": email})
+    await s.execute(text("DELETE FROM two_factor_secrets WHERE user_id = :i"), {"i": user.id})
+    await s.execute(text("DELETE FROM users WHERE id = :i"), {"i": user.id})
+    await s.execute(text("DELETE FROM roles WHERE id = :r"), {"r": role.id})
+    await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": school.id})
+    await s.commit()
+
+
+async def test_setup_ticket_cannot_verify_to_full_tokens(admin_no_totp, monkeypatch):
+    """S01 auth-F1 (endpoint): with REQUIRE_ADMIN_MFA on, the setup ticket
+    from login must NOT mint tokens at /verify — only /setup+/enable."""
+    from app.db.session import engine as app_engine
+
+    monkeypatch.setattr(settings, "REQUIRE_ADMIN_MFA", True)
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            r = await ac.post(
+                f"{API}/auth/login",
+                data={"username": admin_no_totp["email"], "password": admin_no_totp["password"]},
+            )
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body.get("requires_2fa_setup") is True
+            assert "access_token" not in body
+            ticket = body["mfa_token"]
+            # The bypass: replay the setup ticket at /verify with any code.
+            r = await ac.post(
+                f"{API}/auth/2fa/verify", json={"mfa_token": ticket, "code": "000000"}
+            )
+            assert r.status_code == 401, r.text
+            # The legitimate path still works: the ticket opens /setup.
+            r = await ac.post(
+                f"{API}/auth/2fa/setup", headers={"Authorization": f"Bearer {ticket}"}
+            )
+            assert r.status_code == 200, r.text
+            assert r.json()["provisioning_uri"].startswith("otpauth://")
+    finally:
+        await app_engine.dispose()
+
+
+def test_worker_engine_uses_app_role_when_configured(monkeypatch):
+    """S01 RLS-F1: the worker must connect as the non-owner app role (RLS
+    enforced), never as the DB owner (which bypasses every policy)."""
+    monkeypatch.setattr(settings, "APP_DB_USER", "approle")
+    monkeypatch.setattr(settings, "APP_DB_PASSWORD", "s3cret")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    eng = create_worker_engine()
+    try:
+        assert eng.url.username == "approle"
+    finally:
+        eng.dispose()
+
+
+def test_worker_engine_refuses_owner_in_production(monkeypatch):
+    """S01 RLS-F1: with no app role configured in production, worker startup
+    must fail fast instead of running unisolated as the owner."""
+    monkeypatch.setattr(settings, "APP_DB_USER", None)
+    monkeypatch.setattr(settings, "APP_DB_PASSWORD", None)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    with pytest.raises(RuntimeError, match="APP_DB_USER"):
+        create_worker_engine()
+
+
+def test_enable_rls_next_steps_never_prints_password():
+    """S01 RLS-F6a: enable_rls.py output lands in CI/deploy logs, so the
+    follow-up instructions must not contain the role password."""
+    import enable_rls
+
+    msg = enable_rls._next_steps_message("approle")
+    assert "approle" in msg
+    assert "educore_app" not in msg  # the historical default password
+    assert "<the value you configured>" in msg
+
+
+def test_mfa_token_purposes_do_not_cross():
+    """S01 auth-F1 (unit): a setup ticket is not a challenge token and vice
+    versa — each verifier accepts only its own purpose."""
+    from app.core.jwt import (
+        create_mfa_token,
+        verify_mfa_setup_token_payload,
+        verify_mfa_token_payload,
+    )
+
+    challenge = create_mfa_token("user-1", "school-1")
+    ticket = create_mfa_token("user-1", "school-1", for_setup=True)
+    assert verify_mfa_token_payload(challenge)["sub"] == "user-1"
+    assert verify_mfa_setup_token_payload(ticket)["sub"] == "user-1"
+    assert verify_mfa_token_payload(ticket) is None
+    assert verify_mfa_setup_token_payload(challenge) is None

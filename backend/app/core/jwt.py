@@ -12,8 +12,13 @@ MFA_TOKEN_EXPIRE_MINUTES = 5
 
 # Token purposes. Access and MFA tokens are different capabilities; the purpose
 # claim is enforced on decode so one can never be replayed as the other.
+# The MFA step itself is split: a challenge token unlocks /verify only, while
+# a setup ticket (REQUIRE_ADMIN_MFA first enrollment) unlocks /setup+/enable
+# only — otherwise a setup ticket could be replayed at /verify to mint full
+# tokens without ever enrolling (S01 auth-F1).
 PURPOSE_ACCESS = "access"
 PURPOSE_MFA = "mfa"
+PURPOSE_MFA_SETUP = "mfa_setup"
 
 
 def _sign(claims: dict) -> str:
@@ -71,10 +76,14 @@ def create_access_token(
     )
 
 
-def create_mfa_token(subject: Union[str, Any], school_id: Union[str, Any] = None) -> str:
+def create_mfa_token(
+    subject: Union[str, Any], school_id: Union[str, Any] = None, *, for_setup: bool = False
+) -> str:
     """Issue a short-lived token proving step-1 (password) succeeded but 2FA is still
-    pending. Carries ``purpose='mfa'`` so it can never be used as an access token,
-    plus the step-1 school so step-2 can cross-check the account didn't move tenants."""
+    pending. Carries ``purpose='mfa'`` (or ``'mfa_setup'`` for first-enrollment
+    tickets) so it can never be used as an access token — or replayed across
+    the verify/setup steps — plus the step-1 school so step-2 can cross-check
+    the account didn't move tenants."""
     expire = datetime.utcnow() + timedelta(minutes=MFA_TOKEN_EXPIRE_MINUTES)
     return _sign(
         {
@@ -82,17 +91,25 @@ def create_mfa_token(subject: Union[str, Any], school_id: Union[str, Any] = None
             "iss": settings.JWT_ISSUER,
             "aud": settings.JWT_AUDIENCE,
             "sub": str(subject),
-            "purpose": PURPOSE_MFA,
+            "purpose": PURPOSE_MFA_SETUP if for_setup else PURPOSE_MFA,
             "school_id": str(school_id) if school_id else None,
         }
     )
 
 
 def verify_mfa_token_payload(token: str) -> Optional[dict]:
-    """Return the full payload of a valid MFA token, else ``None`` (expired,
-    tampered, wrong algorithm, or not an MFA-purpose token)."""
+    """Return the full payload of a valid MFA *challenge* token, else ``None``
+    (expired, tampered, wrong algorithm, access token, or setup ticket)."""
     try:
         return decode_token(token, purpose=PURPOSE_MFA)
+    except JWTError:
+        return None
+
+
+def verify_mfa_setup_token_payload(token: str) -> Optional[dict]:
+    """Return the full payload of a valid MFA *setup ticket*, else ``None``."""
+    try:
+        return decode_token(token, purpose=PURPOSE_MFA_SETUP)
     except JWTError:
         return None
 

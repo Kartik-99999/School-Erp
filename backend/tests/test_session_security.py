@@ -286,8 +286,9 @@ async def test_mfa_token_cannot_call_apis(env, ac, owner_session):
     mfa_h = {"Authorization": f"Bearer {r.json()['mfa_token']}"}
     # Purpose enforcement: the MFA credential is not an access token...
     assert (await ac.get(f"{API}/academic-years", headers=mfa_h)).status_code == 401
-    # ...but it IS accepted for enrollment endpoints (same credential, right purpose).
-    assert (await ac.post(f"{API}/auth/2fa/setup", headers=mfa_h)).status_code in (200, 409)
+    # ...and a *challenge* token is not a *setup* ticket either (S01-AUTH-F1):
+    # /setup accepts access tokens or setup tickets, never challenge tokens.
+    assert (await ac.post(f"{API}/auth/2fa/setup", headers=mfa_h)).status_code == 401
     assert create_mfa_token("u") is not None  # helper import sanity
 
 

@@ -27,3 +27,19 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 
 - S00 baseline: DONE (this entry).
 - S01–S20: NOT STARTED.
+
+## S01 differential audit — batch 1 (IN PROGRESS)
+
+- 4 specialist review agents executed (auth/RLS/payments/crypto, read-only);
+  reports independently triaged — agent claims verified against code, not trusted.
+- Scans: bandit 9 low + 0 high (1 medium was FP, suppression fixed);
+  semgrep p/python + p/typescript (backend/frontend/mobile): 0 findings;
+  gitleaks: 1 FP (prose in old commit, allowlist deferred to S14).
+- FIXED M2-S01-RLS-F1 (worker owner-DB-connection -> app-role engine +
+  `create_worker_engine` + fail-fast tests).
+- FIXED M2-S01-RLS-F6a (enable_rls password print masked + test).
+- FIXED M2-S01-AUTH-F1 (MFA setup/challenge purpose split + unit/endpoint
+  tests, negative-controlled; 1 existing test updated — it encoded the hole).
+- Suite: 259/259 green.
+- Queued for verification: auth F2-F13, payments F1-F10, crypto H1-H3/M1-M11,
+  RLS F2-F5.
