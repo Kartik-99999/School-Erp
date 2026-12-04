@@ -132,3 +132,8 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - `backend/app/services/admissions.py` (new): public intake, enquiry CRUD, stage transitions, atomic enquiry-to-student conversion — logic moved verbatim
 - `endpoints/admissions.py`: 208 -> ~110 lines, thin HTTP layer
 - Gates: ruff/black/isort clean, 237/237 backend tests green (0 failures/errors, JUnit-verified)
+
+## G10-continued exams service (92899b9, pushed)
+- `backend/app/services/exams.py` (new): scales/types/exams/schedules CRUD, marks bulk + CSV import, results processing, report-card assembly + PDF template (moved with logic)
+- `endpoints/exams.py`: 415 -> ~230 lines, thin HTTP layer (file.read/Response shaping kept)
+- Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
