@@ -403,6 +403,61 @@ async def test_refund_reverses_dues_idempotently(pay, ac, owner_session, monkeyp
     assert Decimal(sched["amount_paid"]) == Decimal("0") and sched["status"] == "Pending"
 
 
+async def test_concurrent_refunds_reverse_dues_once(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F4: two simultaneous refund events for one payment reverse the
+    dues exactly once (receipt row-locked; the loser no-ops).
+
+    Drives record_refund directly on separate engines: same-process HTTP
+    pairs were observed to serialize end-to-end (no overlap), which cannot
+    exercise the race."""
+    from app.models.school import School
+    from app.services.payments import record_refund
+
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+
+    async def one():
+        eng = create_async_engine(settings.async_database_uri)
+        S = async_sessionmaker(bind=eng, class_=AsyncSession, expire_on_commit=False)
+        async with S() as s:
+            school = await s.get(School, pay["school"])
+            await record_refund(s, school, pid, "rf_1", 19999)
+        await eng.dispose()
+
+    await asyncio.gather(one(), one())
+    await owner_session.rollback()
+    sched = (
+        (
+            await owner_session.execute(
+                text("SELECT amount_paid, status FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+                {"i": pay["schedules"]["s1"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    # Settled 199.99 then reversed exactly once: back to 0/Pending, never negative.
+    assert Decimal(sched["amount_paid"]) == Decimal("0") and sched["status"] == "Pending"
+    # The loser must no-op BEFORE writing: exactly one reversal audit row.
+    n = (
+        await owner_session.execute(
+            text(
+                "SELECT count(*) FROM audit_logs a JOIN fee_receipts r"
+                " ON r.id = CAST(a.entity_id AS uuid)"
+                " WHERE a.action = 'fee.refund.recorded' AND r.transaction_reference = :p"
+            ),
+            {"p": pid},
+        )
+    ).scalar()
+    assert n == 1
+
+
 async def test_refund_created_ignored_and_partial_leaves_dues(pay, ac, owner_session, monkeypatch):
     """M3: refund.created never reverses (money hasn't moved); a partial
     refund.processed is audit-logged for manual review, dues left intact."""

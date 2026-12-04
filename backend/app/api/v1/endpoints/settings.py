@@ -79,7 +79,10 @@ async def update_my_school_settings(
     return APIResponse(success=True, data=school, message="Settings updated successfully")
 
 
-LOGO_EXTS = ALLOWED_IMAGE_EXTENSIONS
+# Raster only: SVG is XML and can carry scripts — the login page renders the
+# logo in <img> (no execution), but a directly-opened SVG URL would run them
+# in a trusted origin (S01-M7).
+LOGO_EXTS = ALLOWED_IMAGE_EXTENSIONS - {".svg"}
 LOGO_MAX_BYTES = MAX_IMAGE_BYTES
 
 

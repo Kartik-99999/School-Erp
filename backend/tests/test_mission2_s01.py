@@ -259,6 +259,47 @@ async def test_csv_import_rejects_oversized_file(admin_no_totp):
         await app_engine.dispose()
 
 
+async def test_request_id_sanitized():
+    """S01-M8: hostile X-Request-ID values collapse to the safe charset
+    (or a minted id) instead of flowing verbatim into audit rows/logs."""
+    import re as _re
+
+    from starlette.requests import Request
+
+    from app.main import RequestIDMiddleware
+
+    mw = RequestIDMiddleware(app=None)
+    seen = []
+
+    async def call_next(request):
+        from app.crud.crud_audit import request_id_var
+
+        seen.append(request_id_var.get())
+        from starlette.responses import JSONResponse
+
+        return JSONResponse({"ok": True})
+
+    def req(h):
+        return Request({"type": "http", "method": "GET", "headers": [(b"x-request-id", h)]})
+
+    r = await mw.dispatch(req(b"abc-123_X.y"), call_next)
+    assert r.status_code == 200 and seen[-1] == "abc-123_X.y"
+    r = await mw.dispatch(req(b"a\n[fake] b\t\x00c"), call_next)
+    assert r.status_code == 200
+    assert seen[-1] == "a-fake-b-c"
+    assert _re.fullmatch(r"[A-Za-z0-9._-]+", seen[-1])
+    r = await mw.dispatch(req(b"!!!"), call_next)
+    assert r.status_code == 200 and _re.fullmatch(r"[0-9a-f]{32}", seen[-1])
+
+
+def test_logo_rejects_svg():
+    """S01-M7: SVG (script-capable XML) is not an allowed logo format."""
+    from app.api.v1.endpoints.settings import LOGO_EXTS
+
+    assert ".svg" not in LOGO_EXTS
+    assert {".png", ".jpg", ".jpeg", ".webp"} <= LOGO_EXTS
+
+
 async def test_setup_ticket_cannot_verify_to_full_tokens(admin_no_totp, monkeypatch):
     """S01 auth-F1 (endpoint): with REQUIRE_ADMIN_MFA on, the setup ticket
     from login must NOT mint tokens at /verify — only /setup+/enable."""

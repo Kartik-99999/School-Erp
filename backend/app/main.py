@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -90,7 +91,12 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
     and echo it back on the response for log correlation."""
 
     async def dispatch(self, request: Request, call_next):
-        rid = (request.headers.get("x-request-id") or "").strip()[:64] or uuid.uuid4().hex
+        # Sanitize client-supplied IDs: audit rows and logs join on this value,
+        # so control characters/whitespace could forge or fracture incident
+        # timelines (S01-M8). Anything outside the safe set collapses away;
+        # an empty result mints a fresh id.
+        raw = (request.headers.get("x-request-id") or "").strip()[:64]
+        rid = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-") or uuid.uuid4().hex
         token = request_id_var.set(rid)
         try:
             response = await call_next(request)

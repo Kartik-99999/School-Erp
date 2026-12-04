@@ -74,3 +74,12 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   9 committed drift regression tests + 8 disposable-DB scenarios, all fail
   loudly on induced drift and pass clean.
 - Suite: 279/279 green.
+
+## S01 batch 6
+- FIXED M2-S01-PAY-F4 (concurrent refund double-reversal) via receipt row
+  lock; race test drives record_refund directly (same-process HTTP pairs
+  empirically serialize — documented in test), negative-controlled.
+- FIXED M2-S01-M8 (request-ID spoofing): charset sanitization + tests.
+- FIXED M2-S01-M7 (SVG logos): raster-only; downgraded to Low after
+  verifying passive <img>/Image rendering on both clients.
+- Suite: 282/282 green.

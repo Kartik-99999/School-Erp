@@ -226,13 +226,18 @@ async def record_refund(
     """
     if not payment_id:
         return
+    # Row-locked: concurrent refund events for the same payment serialize here,
+    # so the second sees status=Refunded and no-ops instead of double-reversing
+    # the dues (S01-PAY-F4).
     receipt = (
         (
             await db.execute(
-                select(FeeReceipt).filter(
+                select(FeeReceipt)
+                .filter(
                     FeeReceipt.school_id == school.id,
                     FeeReceipt.transaction_reference == payment_id,
                 )
+                .with_for_update()
             )
         )
         .scalars()

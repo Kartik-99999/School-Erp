@@ -18,6 +18,9 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-PAY-F7 | Webhook order binding | Medium | High | FIXED | Crossed order/payment pairs settled silently. `get_captured_paise` requires `payment.order_id == order_id` (400); mocks updated for API fidelity; mismatch test |
 | M2-S01-AUTH-F3 | Sibling reset links | Medium | High | FIXED | Older outstanding reset links survived a completed reset. Confirm now burns all sibling links; episode test |
 | M2-S01-RLS-F2 | Verifier semantics | Medium | High | FIXED | Startup gate checked names only. Now verifies predicate contents, special-table sets, audit ACL, exact function specs; 9 committed drift tests + 8 disposable-DB scenarios |
+| M2-S01-PAY-F4 | Refund double-reversal | Medium | High | FIXED | Concurrent refunds raced on unlocked receipt row. Row lock added; direct-call race test (HTTP pairs observed to serialize) fails pre-fix, passes post-fix |
+| M2-S01-M8 | Request-ID spoofing | Medium | High | FIXED | Client X-Request-ID honored verbatim into audit rows. Sanitized to safe charset (mint on empty); middleware test |
+| M2-S01-M7 | SVG logo XSS | Low | Medium | FIXED (hardening) | SVG excluded from logo formats. Direct-open execution only — web/mobile render in passive image elements (verified), so downgraded from Medium |
 | M2-SCAN-01 | push.py urlopen | — | High | FALSE POSITIVE | Bandit B310 on fixed https Expo constant; suppression corrected to `# nosec` |
 | M2-SCAN-02 | PROJECT_STATE.md | — | High | FALSE POSITIVE | Gitleaks `generic-api-key` on prose "HS256-forged" in old commit; allowlist at S14 |
 
