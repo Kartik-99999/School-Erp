@@ -142,3 +142,7 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - `backend/app/services/attendance.py` (new): student/staff bulk marking, absent WhatsApp alerts, leave auto-override, daily/threshold views, monthly register assembly + PDF template (moved with logic)
 - `endpoints/attendance.py`: 415 -> ~150 lines, thin HTTP layer
 - Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
+
+## G10-continued academic-years service (pushed)
+- `backend/app/services/academic_years.py` (new): year CRUD + per-user active-year get/set (tenant-checked)
+- Gates: ruff/black/isort clean, 237/237 backend tests green (JUnit-verified)
