@@ -873,3 +873,65 @@ async def test_reconcile_settles_missed_webhook(pay, ac, owner_session, monkeypa
     # Second run finds nothing to do.
     r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
     assert r.json()["data"]["settled"] == []
+
+
+async def test_duplicate_receipt_reference_rejected_by_db(pay, owner_session):
+    """S01 payments-F1: the DB unique backstop (0007) rejects a second receipt
+    with the same (school_id, transaction_reference)."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    s = owner_session
+    base = {
+        "s": pay["school"],
+        "st": pay["students"]["s1"],
+        "mode": "Razorpay",
+        "ref": f"DUP-{uuid.uuid4().hex[:8]}",
+    }
+    await s.execute(
+        text(
+            "INSERT INTO fee_receipts (school_id, student_id, receipt_number,"
+            " total_amount, payment_mode, transaction_reference)"
+            " VALUES (:s, :st, :n, 199.99, :mode, :ref)"
+        ),
+        {**base, "n": f"RCPT-A-{uuid.uuid4().hex[:8]}"},
+    )
+    await s.commit()
+    with pytest.raises(IntegrityError):
+        await s.execute(
+            text(
+                "INSERT INTO fee_receipts (school_id, student_id, receipt_number,"
+                " total_amount, payment_mode, transaction_reference)"
+                " VALUES (:s, :st, :n, 199.99, :mode, :ref)"
+            ),
+            {**base, "n": f"RCPT-B-{uuid.uuid4().hex[:8]}"},
+        )
+        await s.commit()
+    await s.rollback()
+
+
+async def test_concurrent_adhoc_dues_bill_once(pay, owner_session):
+    """S01 payments-F9: two concurrent identical ad-hoc dues yield one row —
+    the loser of the unique-index race returns the winner's due."""
+    from app.crud.crud_fees import create_adhoc_due
+
+    # Same label for both racers: fix one label up front.
+    label = f"RACE-{uuid.uuid4().hex[:8]}"
+
+    async def attempt_fixed():
+        eng = create_async_engine(settings.async_database_uri)
+        S = async_sessionmaker(bind=eng, class_=AsyncSession, expire_on_commit=False)
+        async with S() as s:
+            due = await create_adhoc_due(s, pay["school"], pay["students"]["s1"], 500, label)
+            await s.commit()
+            return str(due.id)
+
+    a, b = await asyncio.gather(attempt_fixed(), attempt_fixed())
+    assert a == b
+    n = (
+        await owner_session.execute(
+            text("SELECT count(*) FROM fee_schedules WHERE school_id = :s AND label = :l"),
+            {"s": pay["school"], "l": label},
+        )
+    ).scalar()
+    assert n == 1

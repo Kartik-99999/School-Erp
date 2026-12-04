@@ -59,3 +59,9 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - FIXED M2-S01-H3 (unbounded uploads): 20MB middleware 413 + bounded
   reads at all 12 sites incl. previously uncapped CSV imports.
 - Suite: 265/265 green.
+
+## S01 batch 4
+- FIXED M2-S01-PAY-F1 (missing receipt backstop) + M2-S01-PAY-F9
+  (ad-hoc double-bill race) via migration 0007 (2 partial unique
+  indexes, brownfield guards, verified up/down on disposable DB) +
+  savepoint-scoped reselect; DB + concurrency tests, negative-controlled.

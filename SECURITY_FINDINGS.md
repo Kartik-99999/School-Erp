@@ -12,6 +12,8 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-H1 | Homework storage key | High | High | FIXED | Key discarded, hint persisted. Migration 0006 adds `storage_key`; submit persists key (hint dropped); new signed download endpoint with ownership checks + tests |
 | M2-S01-H2 | Silent audit loss | High | High | FIXED | `record_audit` swallowed all errors via print. Now error-logged + `audit_write_failed` metric (fail-visible; business op still never breaks) + test |
 | M2-S01-H3 | Unbounded uploads | High | High | FIXED | 20MB Content-Length middleware (413) + `read_bounded_upload` at all 12 read sites (5 doc/image + 7 CSV, new 5MB CSV cap); unit + middleware + endpoint tests |
+| M2-S01-PAY-F1 | Receipt backstop | Medium | High | FIXED | Claimed unique receipt index didn't exist. Migration 0007 adds it (partial, NULL-safe) with brownfield guards; dead except-branch is now live; DB rejection test |
+| M2-S01-PAY-F9 | Ad-hoc double-bill | Medium | High | FIXED | Check-then-insert raced. Partial unique index (0007) + savepoint-scoped reselect in `create_adhoc_due`; concurrent test, negative-controlled |
 | M2-SCAN-01 | push.py urlopen | — | High | FALSE POSITIVE | Bandit B310 on fixed https Expo constant; suppression corrected to `# nosec` |
 | M2-SCAN-02 | PROJECT_STATE.md | — | High | FALSE POSITIVE | Gitleaks `generic-api-key` on prose "HS256-forged" in old commit; allowlist at S14 |
 
