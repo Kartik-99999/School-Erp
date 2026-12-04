@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.limiter import limiter
-from app.core.security import aget_password_hash, validate_password_policy
+from app.core.security import aget_password_hash, validate_password_acceptable
 from app.crud.crud_audit import record_audit
 from app.db import preauth
 from app.models.school import School
@@ -71,7 +71,7 @@ async def signup_school(
     if "@" not in email:
         raise HTTPException(status_code=400, detail="A valid admin email is required.")
     try:
-        validate_password_policy(payload.admin_password)
+        await validate_password_acceptable(payload.admin_password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

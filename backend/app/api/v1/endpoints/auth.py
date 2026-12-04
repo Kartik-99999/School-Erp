@@ -21,7 +21,7 @@ from app.core.security import (
     aget_password_hash,
     averify_password,
     needs_update,
-    validate_password_policy,
+    validate_password_acceptable,
 )
 from app.crud.crud_audit import record_audit
 from app.db import preauth
@@ -56,10 +56,10 @@ def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _check_password_policy(password: Optional[str]) -> str:
-    """Central policy as an HTTP 400 (see app.core.security)."""
+async def _check_password_policy(password: Optional[str]) -> str:
+    """Central policy + breach screening as an HTTP 400 (see app.core.security)."""
     try:
-        return validate_password_policy(password)
+        return await validate_password_acceptable(password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -228,7 +228,7 @@ async def reset_password(
     )
     if not requester or not await averify_password(req.current_password, requester.hashed_password):
         raise HTTPException(status_code=400, detail="Incorrect password.")
-    _check_password_policy(req.new_password)
+    await _check_password_policy(req.new_password)
 
     user_query = select(User).filter(User.id == req.user_id)
     if token_data.role == "School Admin":
@@ -298,7 +298,7 @@ async def change_password(
     enforce the central policy, then store the new bcrypt hash. All other
     sessions are revoked (the caller's own access token dies at next use too —
     the client must re-login)."""
-    _check_password_policy(req.new_password)
+    await _check_password_policy(req.new_password)
     user = (
         (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
         .scalars()
@@ -664,7 +664,7 @@ async def reset_password_confirm(
     db: AsyncSession = Depends(deps.get_db),
 ) -> Any:
     """Public: complete a reset using the token from the email link."""
-    _check_password_policy(req.new_password)
+    await _check_password_policy(req.new_password)
 
     token_hash = _hash_token(req.token.strip())
     info = await preauth.reset_lookup(db, token_hash)

@@ -52,10 +52,139 @@ _LEGACY_BCRYPT_BYTES = 72
 def validate_password_policy(password) -> str:
     """Enforce the central password policy everywhere a password is set
     (signup, self-service change, admin reset, reset-confirm). Returns the
-    password unchanged; raises ValueError otherwise (callers map to 400)."""
+    password unchanged; raises ValueError otherwise (callers map to 400).
+
+    NIST SP 800-63B alignment: min length 8, max 128 (>= 64 required), NO
+    composition rules (explicitly discouraged), no periodic rotation. The
+    breached-password check lives in validate_password_acceptable (async).
+    """
     lo, hi = settings.PASSWORD_MIN_LENGTH, settings.PASSWORD_MAX_LENGTH
     if not password or not (lo <= len(password) <= hi):
         raise ValueError(f"Password must be between {lo} and {hi} characters.")
+    return password
+
+
+# Offline denylist (G07): always enforced, no network. Worst-known secrets
+# plus product-context terms an attacker tries first. Matched
+# case-insensitively against the stripped candidate. This is the floor, not
+# the ceiling — the k-anonymity screen below covers the long tail.
+_DENYLIST = frozenset(
+    {
+        "password",
+        "password1",
+        "password123",
+        "passw0rd",
+        "123456",
+        "12345678",
+        "123456789",
+        "1234567890",
+        "qwerty",
+        "qwerty123",
+        "abc123",
+        "letmein",
+        "welcome",
+        "welcome123",
+        "admin",
+        "admin123",
+        "administrator",
+        "root",
+        "monkey",
+        "dragon",
+        "master",
+        "football",
+        "superman",
+        "michael",
+        "jesus",
+        "princess",
+        "shadow",
+        "sunshine",
+        "iloveyou",
+        "trustno1",
+        "changeme",
+        "default",
+        "test123",
+        "test1234",
+        "school",
+        "school123",
+        "teacher",
+        "teacher123",
+        "student",
+        "student123",
+        "parent123",
+        "erpcore",
+        "erpcore123",
+        "india123",
+        "bharat123",
+        "password@123",
+        "pass@123",
+        "admin@123",
+    }
+)
+
+# HaveIBeenPwned range-response cache: prefix -> (monotonic_ts, suffix set).
+# Responses barely change, so a 24h in-process cache cuts lookups and keeps
+# screening working through short API outages.
+_hibp_cache: dict = {}
+_HIBP_TTL_SECONDS = 24 * 3600
+_HIBP_TIMEOUT_SECONDS = 3.0
+
+
+async def _hibp_suffixes(prefix: str):
+    """Suffix set for a 5-char SHA-1 prefix, or None on any failure."""
+    import time
+
+    import httpx
+
+    now = time.monotonic()
+    hit = _hibp_cache.get(prefix)
+    if hit is not None and now - hit[0] < _HIBP_TTL_SECONDS:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=_HIBP_TIMEOUT_SECONDS) as client:
+            r = await client.get(f"https://api.pwnedpasswords.com/range/{prefix}")
+            r.raise_for_status()
+            suffixes = {ln.split(":", 1)[0].strip() for ln in r.text.splitlines() if ":" in ln}
+    except Exception as e:  # noqa: BLE001 — outage degrades screening (see below)
+        import logging
+
+        logging.getLogger(__name__).warning("breach screening unavailable: %s", type(e).__name__)
+        return None
+    if len(_hibp_cache) > 10000:
+        _hibp_cache.clear()
+    _hibp_cache[prefix] = (now, suffixes)
+    return suffixes
+
+
+async def is_password_breached(password: str) -> bool:
+    """True when ``password`` appears in known breach corpora (G07).
+
+    Privacy: k-anonymity — only the first 5 hex chars of SHA-1(password)
+    leave the host (an ~800-candidate bucket); the password and full hash
+    never do. The local denylist runs first (offline-safe).
+    Availability: an HIBP outage/timeout degrades to denylist-only (False
+    here) rather than blocking signup — hashing + MFA + rate limits remain,
+    and the outage is logged. Screening is defense-in-depth, not a gate
+    that may brick enrollment.
+    """
+    import hashlib
+
+    if not password:
+        return False
+    if password.strip().lower() in _DENYLIST:
+        return True
+    digest = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+    suffixes = await _hibp_suffixes(digest[:5])
+    if suffixes is None:
+        return False
+    return digest[5:] in suffixes
+
+
+async def validate_password_acceptable(password: str) -> str:
+    """Full acceptance check (length policy + breach screening). Single
+    choke point for every password-setting path. Raises ValueError."""
+    validate_password_policy(password)
+    if await is_password_breached(password):
+        raise ValueError("This password has appeared in data breaches — choose a different one.")
     return password
 
 
