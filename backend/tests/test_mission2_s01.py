@@ -163,6 +163,102 @@ async def test_deactivate_reactivate_does_not_resurrect_sessions(admin_no_totp):
         await app_engine.dispose()
 
 
+async def test_audit_failure_is_loud_but_nonfatal():
+    """S01 crypto-H2: an audit write failure must not break the caller, but
+    must never be silent either (error log + metric signal)."""
+    from unittest.mock import MagicMock
+
+    from app.core import metrics
+    from app.crud.crud_audit import record_audit
+
+    class BoomCM:
+        async def __aenter__(self):
+            raise RuntimeError("audit table gone")
+
+        async def __aexit__(self, *a):
+            return False
+
+    db = MagicMock()
+    db.begin_nested.return_value = BoomCM()
+    before = metrics.snapshot()["signals"].get("audit_write_failed", 0)
+    assert await record_audit(db, action="x.test") is None
+    assert metrics.snapshot()["signals"].get("audit_write_failed", 0) == before + 1
+
+
+async def test_bounded_upload_rejects_oversized_body():
+    """S01 crypto-H3 (unit): reads stop one byte past the cap instead of
+    buffering gigabytes."""
+    import io
+
+    import pytest
+    from fastapi import HTTPException, UploadFile
+
+    from app.utils.cloudinary import read_bounded_upload
+
+    big = UploadFile(file=io.BytesIO(b"x" * 101), filename="a.csv")
+    with pytest.raises(HTTPException) as ei:
+        await read_bounded_upload(big, 100)
+    assert ei.value.status_code == 400
+    ok = UploadFile(file=io.BytesIO(b"x" * 100), filename="a.csv")
+    assert await read_bounded_upload(ok, 100) == b"x" * 100
+
+
+async def test_request_size_middleware_rejects_declared_giants():
+    """S01 crypto-H3: bodies declaring over the global max are 413'd before
+    any parsing; normal requests pass through untouched."""
+    from starlette.requests import Request
+
+    from app.main import MAX_REQUEST_BYTES, RequestSizeLimitMiddleware
+
+    mw = RequestSizeLimitMiddleware(app=None)
+    called = []
+
+    async def call_next(request):
+        called.append(True)
+        from starlette.responses import JSONResponse
+
+        return JSONResponse({"ok": True})
+
+    giant = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "headers": [(b"content-length", str(MAX_REQUEST_BYTES + 1).encode())],
+        }
+    )
+    r = await mw.dispatch(giant, call_next)
+    assert r.status_code == 413
+    assert called == []
+    normal = Request({"type": "http", "method": "GET", "headers": [(b"content-length", b"12")]})
+    r = await mw.dispatch(normal, call_next)
+    assert r.status_code == 200 and called == [True]
+
+
+async def test_csv_import_rejects_oversized_file(admin_no_totp):
+    """S01 crypto-H3 (endpoint): a 6 MB CSV upload fails fast with 400."""
+    from app.db.session import engine as app_engine
+
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            r = await ac.post(
+                f"{API}/auth/login",
+                data={"username": admin_no_totp["email"], "password": admin_no_totp["password"]},
+            )
+            assert r.status_code == 200, r.text
+            h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+            big = b"first_name,last_name,dob\n" + b"A,B,2015-01-01\n" * 400_000
+            assert len(big) > 5 * 1024 * 1024
+            r = await ac.post(
+                f"{API}/students/bulk-import",
+                headers=h,
+                files={"file": ("big.csv", big, "text/csv")},
+            )
+            assert r.status_code == 400, r.text
+    finally:
+        await app_engine.dispose()
+
+
 async def test_setup_ticket_cannot_verify_to_full_tokens(admin_no_totp, monkeypatch):
     """S01 auth-F1 (endpoint): with REQUIRE_ADMIN_MFA on, the setup ticket
     from login must NOT mint tokens at /verify — only /setup+/enable."""

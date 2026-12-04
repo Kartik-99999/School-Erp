@@ -22,7 +22,14 @@ from app.schemas.staff import (
     StaffDocumentResponse,
     StaffResponse,
 )
-from app.utils.cloudinary import signed_download_url, upload_private, validate_upload
+from app.utils.cloudinary import (
+    MAX_CSV_BYTES,
+    MAX_DOC_BYTES,
+    read_bounded_upload,
+    signed_download_url,
+    upload_private,
+    validate_upload,
+)
 
 router = APIRouter()
 
@@ -70,7 +77,7 @@ async def bulk_import_staff(
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
 ) -> Any:
-    content = await file.read()
+    content = await read_bounded_upload(file, MAX_CSV_BYTES)
     try:
         df = pd.read_csv(io.BytesIO(content))
     except Exception:
@@ -231,7 +238,7 @@ async def upload_staff_document(
     if not staff:
         raise HTTPException(status_code=404, detail="Staff not found")
 
-    content = await file.read()
+    content = await read_bounded_upload(file, MAX_DOC_BYTES)
     validate_upload(file.filename, content)
     storage_key, url = upload_private(content, folder=f"school_{school_id}/staff")
 

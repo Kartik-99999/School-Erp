@@ -21,6 +21,7 @@ from app.schemas.exams import (
     StudentMarkResponse,
 )
 from app.services import exams as exams_service
+from app.utils.cloudinary import MAX_CSV_BYTES, read_bounded_upload
 
 router = APIRouter()
 
@@ -161,7 +162,7 @@ async def import_marks_csv(
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
 ) -> Any:
-    content = await file.read()
+    content = await read_bounded_upload(file, MAX_CSV_BYTES)
     await exams_service.import_marks_csv(db, school_id, schedule_id, content)
     return APIResponse(success=True, message="Marks imported successfully")
 

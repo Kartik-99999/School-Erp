@@ -6,7 +6,7 @@ from typing import List, Optional
 from uuid import UUID
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,7 @@ from sqlalchemy.future import select
 
 import app.utils.pdf as pdf_module
 from app.api import deps
+from app.core.limiter import limiter
 from app.crud.crud_academics import (
     crud_homework,
     crud_period,
@@ -21,6 +22,7 @@ from app.crud.crud_academics import (
     crud_syllabus_progress,
     crud_timetable_slot,
 )
+from app.crud.crud_audit import record_audit
 from app.models.academics import (
     Homework,
     HomeworkSubmission,
@@ -528,7 +530,9 @@ async def bulk_import_timetable(
     school_id: str = Depends(deps.get_current_tenant_id),
 ):
     school_uuid = UUID(school_id)
-    content = await file.read()
+    from app.utils.cloudinary import MAX_CSV_BYTES, read_bounded_upload
+
+    content = await read_bounded_upload(file, MAX_CSV_BYTES)
     try:
         df = pd.read_csv(io.BytesIO(content))
     except Exception:
@@ -826,7 +830,12 @@ async def submit_homework(
     """Submit homework with a real file (validated, stored as a PRIVATE
     Cloudinary asset) or, for link-based work, an explicit file_url. At
     least one is required."""
-    from app.utils.cloudinary import upload_private, validate_upload
+    from app.utils.cloudinary import (
+        MAX_DOC_BYTES,
+        read_bounded_upload,
+        upload_private,
+        validate_upload,
+    )
 
     student_res = await db.execute(
         select(Student).filter(Student.user_id == UUID(token_data.user_id))
@@ -836,11 +845,15 @@ async def submit_homework(
         raise HTTPException(status_code=404, detail="Student profile not found")
 
     url = (file_url or "").strip() or None
+    storage_key = None
     if file is not None and file.filename:
-        content = await file.read()
+        content = await read_bounded_upload(file, MAX_DOC_BYTES)
         validate_upload(file.filename, content)
-        _key, url = upload_private(content, folder=f"school_{school_id}/homework")
-    if not url:
+        # Persist the storage key, NOT the unsigned delivery hint: private
+        # assets are served via signed URLs minted at download time (S01-H1).
+        storage_key, _hint = upload_private(content, folder=f"school_{school_id}/homework")
+        url = None
+    if not url and not storage_key:
         raise HTTPException(status_code=400, detail="Attach a file or provide a file URL.")
 
     existing = (
@@ -858,6 +871,7 @@ async def submit_homework(
 
     if existing:
         existing.file_url = url
+        existing.storage_key = storage_key
         existing.status = "Submitted"
         existing.submitted_at = datetime.now()
         db.add(existing)
@@ -867,9 +881,74 @@ async def submit_homework(
             homework_id=hw_id,
             student_id=student.id,
             file_url=url,
+            storage_key=storage_key,
             status="Submitted",
         )
         db.add(new_sub)
 
     await db.commit()
     return APIResponse(success=True, message="Homework submitted successfully")
+
+
+@router.get(
+    "/homework/submissions/{sub_id}/download",
+    response_model=APIResponse[dict],
+    dependencies=[
+        Depends(deps.require_roles(["Student", "Teacher", "School Admin", "Super Admin"]))
+    ],
+)
+@limiter.limit("60/minute")
+async def download_homework_submission(
+    sub_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+):
+    """Mint a short-lived signed download URL for a homework submission file,
+    after tenant + ownership checks. Students may fetch only their own
+    submissions; staff may fetch any in their school. Link-based submissions
+    return their stored external URL."""
+    from app.utils.cloudinary import signed_download_url
+
+    sub = (
+        (
+            await db.execute(
+                select(HomeworkSubmission).filter(
+                    HomeworkSubmission.id == sub_id,
+                    HomeworkSubmission.school_id == UUID(school_id),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not sub:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    if token_data.role == "Student":
+        student_res = await db.execute(
+            select(Student).filter(Student.user_id == UUID(token_data.user_id))
+        )
+        student = student_res.scalars().first()
+        if not student or student.id != sub.student_id:
+            raise HTTPException(
+                status_code=403, detail="You can only download your own submissions."
+            )
+    await record_audit(
+        db,
+        action="homework.submission_downloaded",
+        school_id=UUID(school_id),
+        actor_user_id=UUID(token_data.user_id),
+        actor_role=token_data.role,
+        entity_type="HomeworkSubmission",
+        entity_id=sub.id,
+        summary=f"Submission {sub.id} downloaded",
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    if sub.storage_key:
+        return APIResponse(
+            success=True,
+            data={"download_url": signed_download_url(sub.storage_key), "expires_in": 300},
+        )
+    return APIResponse(success=True, data={"download_url": sub.file_url, "expires_in": None})

@@ -49,3 +49,13 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   resurrectable) via Alembic 0005 trigger (tv bump + refresh revoke);
   verified up/down on disposable DB + behavior test; local DB at head 0005.
 - Suite: 261/261 green.
+
+## S01 batch 3
+- FIXED M2-S01-H1 (homework key loss) via migration 0006 + submit fix +
+  signed download endpoint with student-ownership checks; existing
+  homework test updated to the new contract.
+- FIXED M2-S01-H2 (silent audit loss): error log + `audit_write_failed`
+  metric; stays non-breaking by design (documented trade-off).
+- FIXED M2-S01-H3 (unbounded uploads): 20MB middleware 413 + bounded
+  reads at all 12 sites incl. previously uncapped CSV imports.
+- Suite: 265/265 green.

@@ -36,6 +36,7 @@ cloudinary.config(
 
 MAX_DOC_BYTES = 15 * 1024 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_CSV_BYTES = 5 * 1024 * 1024
 ALLOWED_DOC_EXTENSIONS = frozenset(
     {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".zip"}
 )
@@ -56,6 +57,19 @@ _MAGIC = {
 _MAGIC[".doc"] = _MAGIC[".xls"] = _MAGIC[".ppt"] = [b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"]
 _MAGIC[".docx"] = _MAGIC[".xlsx"] = _MAGIC[".pptx"] = _MAGIC[".zip"]
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+async def read_bounded_upload(file, max_bytes: int) -> bytes:
+    """Read an upload bounding memory to the cap: reads one byte past
+    ``max_bytes`` and rejects with 400 instead of buffering gigabytes.
+    Backstops the global Content-Length middleware for chunked bodies
+    that declare no length (S01-H3)."""
+    content = await file.read(max_bytes + 1)
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=400, detail=f"File too large (max {max_bytes // (1024 * 1024)} MB)."
+        )
+    return content
 
 
 def sanitize_filename(filename: str) -> str:

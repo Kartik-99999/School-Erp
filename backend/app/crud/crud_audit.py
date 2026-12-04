@@ -1,10 +1,14 @@
 import hashlib
+import logging
 from contextvars import ContextVar
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.metrics import inc as metrics_inc
 from app.models.audit import AuditLog
+
+logger = logging.getLogger(__name__)
 
 # Current HTTP request's correlation id, set by RequestIDMiddleware (main.py).
 # record_audit stamps it automatically so call sites don't thread it through.
@@ -33,10 +37,12 @@ async def record_audit(
     ip_address: Optional[str] = None,
     request_id: Optional[str] = None,
 ) -> AuditLog:
-    """Append an audit entry to the caller's transaction. Best-effort: the write
-    runs inside a SAVEPOINT and any failure (e.g. the audit table not yet
-    created) is swallowed and rolled back to that savepoint, so auditing can
-    never poison or break the business operation it accompanies.
+    """Append an audit entry to the caller's transaction. Best-effort but LOUD:
+    the write runs inside a SAVEPOINT and any failure (e.g. the audit table
+    not yet created) is rolled back to that savepoint so auditing can never
+    poison or break the business operation it accompanies — but the loss is
+    always error-logged and counted in the ``audit_write_failed`` metric
+    (alert on it; silent audit gaps are a security incident, S01-H2).
     Stores a sha256 of the canonical content for tamper-evidence, plus the
     request correlation id (from the middleware, unless overridden)."""
     entry = AuditLog(
@@ -59,6 +65,7 @@ async def record_audit(
             db.add(entry)
             await db.flush()
         return entry
-    except Exception as e:  # noqa: BLE001 — auditing must not break the caller
-        print(f"[audit] skipped '{action}': {type(e).__name__}: {e}")
+    except Exception:  # noqa: BLE001 — auditing must not break the caller
+        logger.exception("audit write failed for action '%s' — TRAIL GAP", action)
+        metrics_inc("audit_write_failed")
         return None

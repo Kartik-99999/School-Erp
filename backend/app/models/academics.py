@@ -118,6 +118,9 @@ class HomeworkSubmission(Base):
     )
     submitted_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
     file_url = Column(Text)
+    # Private-asset locator for file uploads (served via signed URLs).
+    # Link-based submissions keep file_url with a NULL key.
+    storage_key = Column(Text)
     status = Column(String(50), default="Submitted")  # Submitted, Graded
     grade = Column(String(20))
     feedback = Column(Text)

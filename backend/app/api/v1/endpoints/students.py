@@ -35,7 +35,10 @@ from app.services.students import (
     promote_many,
 )
 from app.utils.cloudinary import (
+    MAX_CSV_BYTES,
+    MAX_DOC_BYTES,
     destroy_asset,
+    read_bounded_upload,
     signed_download_url,
     upload_private,
     validate_upload,
@@ -365,7 +368,7 @@ async def bulk_import_students(
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
-    content = await file.read()
+    content = await read_bounded_upload(file, MAX_CSV_BYTES)
     try:
         df = pd.read_csv(io.BytesIO(content))
     except Exception:
@@ -517,7 +520,7 @@ async def add_student_document(
     url = (document_url or "").strip() or None
     storage_key = None
     if file is not None and file.filename:
-        content = await file.read()
+        content = await read_bounded_upload(file, MAX_DOC_BYTES)
         validate_upload(file.filename, content)
         storage_key, url = upload_private(content, folder=f"school_{school_id}/students")
     if not url:

@@ -15,6 +15,7 @@ from app.schemas.super_admin import SchoolResponse, SchoolSettingsUpdate
 from app.utils.cloudinary import (
     ALLOWED_IMAGE_EXTENSIONS,
     MAX_IMAGE_BYTES,
+    read_bounded_upload,
     upload_file,
     validate_upload,
 )
@@ -101,7 +102,7 @@ async def upload_school_logo(
     tags, where SVG cannot execute scripts."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided.")
-    content = await file.read()
+    content = await read_bounded_upload(file, LOGO_MAX_BYTES)
     validate_upload(file.filename, content, allowed_exts=LOGO_EXTS, max_bytes=LOGO_MAX_BYTES)
 
     school = (

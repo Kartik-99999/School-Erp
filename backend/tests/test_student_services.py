@@ -242,7 +242,10 @@ async def test_csv_import_admits_and_reports(svc, ac, owner_session):
 
 async def test_homework_file_submit_stores_real_upload(svc, ac, owner_session, monkeypatch):
     """G21: homework submit uploads the actual file (validated, private
-    storage) instead of recording a mock URL; empty submits 400."""
+    storage) instead of recording a mock URL; empty submits 400.
+
+    S01-H1: file uploads persist the storage key (NOT the unsigned hint URL)
+    and are served via signed download URLs with ownership checks."""
     from app.core.security import get_password_hash
 
     s = owner_session
@@ -309,13 +312,76 @@ async def test_homework_file_submit_stores_real_upload(svc, ac, owner_session, m
         )
         assert r.status_code == 200, r.text
         await owner_session.rollback()
-        url = (
-            await owner_session.execute(
-                text("SELECT file_url FROM homework_submissions WHERE homework_id = :w"),
-                {"w": hw},
+        row = (
+            (
+                await owner_session.execute(
+                    text(
+                        "SELECT id, file_url, storage_key FROM homework_submissions"
+                        " WHERE homework_id = :w"
+                    ),
+                    {"w": hw},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        assert row["storage_key"] == "k/hw.txt"
+        assert row["file_url"] is None  # unsigned hint is never persisted
+        # Owner downloads via a signed URL.
+        monkeypatch.setattr(
+            cloud, "signed_download_url", lambda key, expires_in=300: f"https://signed/{key}"
+        )
+        r = await ac.get(f"{API}/academics/homework/submissions/{row['id']}/download", headers=h)
+        assert r.status_code == 200, r.text
+        assert r.json()["data"] == {"download_url": "https://signed/k/hw.txt", "expires_in": 300}
+        # Another student gets 403 on someone else's submission.
+        from app.core.security import get_password_hash as _gph
+
+        sch = svc["school"]
+        ou = (
+            await s.execute(
+                text(
+                    "INSERT INTO users (school_id, email, hashed_password, role_id)"
+                    " VALUES (:s, :e, :p, (SELECT id FROM roles WHERE school_id = :s AND name = 'Student'))"
+                    " RETURNING id"
+                ),
+                {"s": sch, "e": f"s2-{suf}@x.com", "p": _gph(PW)},
             )
         ).scalar()
-        assert url == "https://cdn/hw.txt" and "dummy" not in url
+        op = (
+            await s.execute(
+                text("INSERT INTO parents (school_id) VALUES (:s) RETURNING id"), {"s": sch}
+            )
+        ).scalar()
+        await s.execute(
+            text(
+                "INSERT INTO students (school_id, user_id, parent_id, admission_number,"
+                " first_name, last_name, dob) VALUES (:s, :u, :p, :a, 'O', 'T', '2015-01-01')"
+            ),
+            {"s": sch, "u": ou, "p": op, "a": f"OT-{suf}"},
+        )
+        await s.commit()
+        try:
+            r = await ac.post(
+                f"{API}/auth/login", data={"username": f"s2-{suf}@x.com", "password": PW}
+            )
+            assert r.status_code == 200, r.text
+            h2 = {"Authorization": f"Bearer {r.json()['access_token']}"}
+            r = await ac.get(
+                f"{API}/academics/homework/submissions/{row['id']}/download", headers=h2
+            )
+            assert r.status_code == 403, r.text
+        finally:
+            await s.execute(text("DELETE FROM students WHERE user_id = :u"), {"u": ou})
+            await s.execute(text("DELETE FROM parents WHERE id = :p"), {"p": op})
+            await s.execute(
+                text(
+                    "DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE id = :u)"
+                ),
+                {"u": ou},
+            )
+            await s.execute(text("DELETE FROM users WHERE id = :u"), {"u": ou})
+            await s.commit()
         # Empty submit (no file, no URL) is rejected.
         r = await ac.post(f"{API}/academics/homework/{hw}/submit", headers=h, data={})
         assert r.status_code == 400, r.text

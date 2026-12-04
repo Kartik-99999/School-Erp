@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -56,6 +57,31 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+
+# Hard ceiling for any request body. Starlette buffers the full multipart body
+# before endpoints run, so per-endpoint checks alone can't stop a multi-GB
+# upload from exhausting disk/time — reject declared giants here (S01-H3).
+# Must exceed the largest legitimate upload (15 MB docs + multipart overhead).
+MAX_REQUEST_BYTES = 20 * 1024 * 1024
+
+
+class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+    """Reject requests declaring a body over MAX_REQUEST_BYTES with 413
+    before any parsing. Bodies without Content-Length (chunked) still hit
+    the per-endpoint bounded reads."""
+
+    async def dispatch(self, request: Request, call_next):
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_REQUEST_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large."})
+        return await call_next(request)
+
+
+app.add_middleware(RequestSizeLimitMiddleware)
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):

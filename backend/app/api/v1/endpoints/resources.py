@@ -16,6 +16,7 @@ from app.utils.cloudinary import (
     ALLOWED_RESOURCE_EXTENSIONS,
     MAX_DOC_BYTES,
     destroy_asset,
+    read_bounded_upload,
     signed_download_url,
     upload_private,
     validate_upload,
@@ -121,7 +122,7 @@ async def create_resource(
     file_type = None
     storage_key = None
     if file is not None and file.filename:
-        content = await file.read()
+        content = await read_bounded_upload(file, MAX_FILE_BYTES)
         safe_name, ext = validate_upload(
             file.filename, content, allowed_exts=ALLOWED_EXTENSIONS, max_bytes=MAX_FILE_BYTES
         )
