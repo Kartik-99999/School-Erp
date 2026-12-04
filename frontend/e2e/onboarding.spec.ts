@@ -7,6 +7,10 @@ import { test, expect } from "@playwright/test";
 test("signup -> subdomain login -> register student (toast feedback)", async ({
   page,
 }) => {
+  // Four page loads with cold dev-compiles on shared CI runners take ~30s+
+  // (passed/failed across runs at the 30s default); budget 120s. Per-step
+  // expects keep their own tight timeouts, so a real hang still fails fast.
+  test.setTimeout(120_000);
   const tag = `e2e${Date.now().toString(36)}`;
   const email = `admin-${tag}@example.com`;
   const password = "E2e!Passw0rd";

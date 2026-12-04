@@ -320,6 +320,10 @@ jobs:
       - name: Trivy backend image
         uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
         with:
+          # Action default v0.65.0 is not on the upstream release list —
+          # the silent download 404 fails setup. Pin the locally-verified
+          # engine explicitly.
+          version: v0.76.2
           image-ref: erp-backend:ci
           format: sarif
           output: trivy-backend.sarif
@@ -329,6 +333,7 @@ jobs:
       - name: Trivy frontend image
         uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
         with:
+          version: v0.76.2 # see above — default v0.65.0 not on release list
           image-ref: erp-frontend:ci
           format: table
           severity: HIGH,CRITICAL
