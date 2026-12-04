@@ -169,3 +169,8 @@ cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # p
 - Broadcast migrated from BackgroundTasks: content-hash idempotency (sequential pre-check + atomic race close with orphan-log cleanup), MessageLog resolves Sent/Partial/Failed
 - `GET /jobs/stats`, `/jobs`, `/jobs/{id}` (admin, tenant-scoped, explicit cross-tenant 404)
 - 16 tests, 99% worker coverage; suite 254/254 green; live-verified: real API broadcast -> queued=1 -> `worker --once` -> done=1/Sent -> data cleaned
+
+## G11/G22 hardening (19d7cac, pushed)
+- Worker engine PgBouncer-safe (statement cache off under txn pooling); `worker` service added to `deploy/docker-compose.yml` (validated via `docker compose config` in temp dir; missing deploy/.env is pre-existing)
+- TESTING.md (254 tests, worker smoke), CHANGELOG (G10/G11/G19, deep links, hero fallback), 0004 docstring Redis wording corrected
+- G13 audit: SecureStore tokens, school-locked sessions, refresh flow, push permissions, offline/deep links all present — only EAS device-build validation remains (not achievable here)
