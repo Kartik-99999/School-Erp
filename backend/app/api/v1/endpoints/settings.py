@@ -237,7 +237,10 @@ async def update_payment_gateway(
 
 
 # Validated, normalizing fee-option field types (raise ValueError -> HTTP 422 on bad input).
-ExternalUrl = Annotated[Optional[str], BeforeValidator(clean_external_url)]
+ExternalUrl = Annotated[
+    Optional[str],
+    BeforeValidator(lambda v: clean_external_url(v, what="payment URL")),
+]
 BankAccount = Annotated[Optional[str], BeforeValidator(clean_bank_account)]
 IfscCode = Annotated[Optional[str], BeforeValidator(clean_ifsc)]
 

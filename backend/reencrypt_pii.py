@@ -42,6 +42,86 @@ TARGETS = [
 _codec = EncryptedString()
 
 
+def classify_value(raw: str, prefix: str):
+    """Classify one stored value: ("current", None) when it already carries
+    the current kid AND trial-decrypts (a matching prefix alone proves
+    nothing — S01-L3); ("pending", cipher) when it rewrites cleanly;
+    ("failed", reason) when it can never decrypt."""
+    if raw.startswith(prefix):
+        try:
+            _codec.process_result_value(raw, None)
+        except Exception as e:  # noqa: BLE001 — reported by caller
+            return "failed", f"{type(e).__name__}: {e}"
+        return "current", None
+    if "$" in raw or raw.startswith("gAAAAA"):  # ciphertext: must decrypt
+        try:
+            plain = _codec.process_result_value(raw, None)
+        except Exception as e:  # noqa: BLE001 — reported, row untouched
+            return "failed", f"{type(e).__name__}: {e}"
+    else:  # legacy plaintext: exactly what this script converts
+        plain = raw
+    return "pending", _codec.process_bind_param(plain, None)
+
+
+async def run_pass(db, apply: bool, prefix: str, targets=None) -> int:
+    """One classify-then-apply pass over target columns on an open
+    connection/session. Separated from engine setup so tests can drive it
+    against temp rows (S01-M2); ``targets`` scopes the pass (default: all).
+    Returns the process exit code."""
+    total_pending = total_failed = total_current = 0
+    plan = []
+    # Phase 1 (read-only): classify EVERYTHING first. A single bad row
+    # aborts the run before any write, so --apply is all-or-nothing
+    # instead of committing partial rewrites and then reporting
+    # failure (S01-M2).
+    for table, column in targets or TARGETS:
+        rows = (
+            await db.execute(
+                text(f'SELECT id, "{column}" FROM public."{table}" WHERE "{column}" IS NOT NULL')
+            )
+        ).all()
+        pending, failed, current = [], [], 0
+        for row_id, raw in rows:
+            kind, payload = classify_value(raw, prefix)
+            if kind == "current":
+                current += 1
+            elif kind == "pending":
+                pending.append((table, column, row_id, payload))
+            else:
+                failed.append((row_id, payload))
+        print(
+            f"{table}.{column}: {len(rows)} non-null, {current} current, "
+            f"{len(pending)} to rewrite, {len(failed)} undecryptable"
+        )
+        for row_id, reason in failed:
+            print(f"  UNDECRYPTABLE {row_id}: {reason}")
+        plan.extend(pending)
+        total_pending += len(pending)
+        total_failed += len(failed)
+        total_current += current
+    # Phase 2 (apply only, and only when clean): write the whole plan.
+    if apply and plan and not total_failed:
+        for table, column, row_id, cipher in plan:
+            await db.execute(
+                text(f'UPDATE public."{table}" SET "{column}" = :v WHERE id = :i'),
+                {"v": cipher, "i": row_id},
+            )
+    if apply and total_failed:
+        print(
+            f"TOTAL: {total_current} current, {total_pending} convertible, "
+            f"{total_failed} undecryptable. ABORTED with zero writes — resolve "
+            "the rows above, then re-run."
+        )
+        return 1
+    print(
+        f"TOTAL: {total_current} current, {total_pending} "
+        f"{'rewritten' if apply else 'would rewrite'}, {total_failed} undecryptable."
+    )
+    if not apply:
+        print("Dry run — no writes. Re-run with --apply to rewrite.")
+    return 0
+
+
 async def main() -> int:
     apply = "--apply" in sys.argv
     if not settings.PII_ENCRYPTION_KEY:
@@ -51,57 +131,10 @@ async def main() -> int:
     prefix = f"{kid}$"
 
     engine = create_async_engine(settings.async_database_uri)  # owner connection
-    total_pending = total_failed = total_current = 0
-    async with engine.connect() as conn:
-        for table, column in TARGETS:
-            rows = (
-                await conn.execute(
-                    text(
-                        f'SELECT id, "{column}" FROM public."{table}" WHERE "{column}" IS NOT NULL'
-                    )
-                )
-            ).all()
-            pending, failed, current = [], [], 0
-            for row_id, raw in rows:
-                if raw.startswith(prefix):
-                    current += 1
-                    continue
-                if "$" in raw or raw.startswith("gAAAAA"):  # ciphertext: must decrypt
-                    try:
-                        plain = _codec.process_result_value(raw, None)
-                    except Exception as e:  # noqa: BLE001 — reported, row untouched
-                        failed.append((row_id, f"{type(e).__name__}: {e}"))
-                        continue
-                else:  # legacy plaintext: exactly what this script converts
-                    plain = raw
-                pending.append((row_id, _codec.process_bind_param(plain, None)))
-            print(
-                f"{table}.{column}: {len(rows)} non-null, {current} current, "
-                f"{len(pending)} to rewrite, {len(failed)} undecryptable"
-            )
-            for row_id, reason in failed:
-                print(f"  UNDECRYPTABLE {row_id}: {reason}")
-            total_pending += len(pending)
-            total_failed += len(failed)
-            total_current += current
-            if apply and pending:
-                for row_id, cipher in pending:
-                    await conn.execute(
-                        text(f'UPDATE public."{table}" SET "{column}" = :v WHERE id = :i'),
-                        {"v": cipher, "i": row_id},
-                    )
-        if apply:
-            await conn.commit()
-        else:
-            await conn.rollback()
+    async with engine.begin() as conn:
+        code = await run_pass(conn, apply, prefix)
     await engine.dispose()
-    print(
-        f"TOTAL: {total_current} current, {total_pending} "
-        f"{'rewritten' if apply else 'would rewrite'}, {total_failed} undecryptable."
-    )
-    if not apply:
-        print("Dry run — no writes. Re-run with --apply to rewrite.")
-    return 0 if not total_failed else 1
+    return code
 
 
 if __name__ == "__main__":

@@ -28,6 +28,9 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S01-FP3 | Recovery rate limit | — | High | FALSE POSITIVE | Agent claimed none; `/verify` carries 10/min limiter (two_factor.py:261), recovery flows through it |
 | M2-S01-FP4 | MFA token TTL | — | High | FALSE POSITIVE | Agent claimed 10 min; `MFA_TOKEN_EXPIRE_MINUTES = 5` (jwt.py:11) |
 | M2-S01-FP5 | preauth search_path | — | High | FALSE POSITIVE | All 6 functions pin `SET search_path = public, pg_temp`; now continuously enforced by the hardened verifier |
+| M2-S01-M5 | External URL phishing | Medium | High | FIXED | `clean_external_url` generalized + enforced on students/resources/homework link fields; unit + endpoint tests |
+| M2-S01-M2 | Partial reencrypt | Medium | High | FIXED | `--apply` committed per-table before failing. Now classify-all-then-apply (all-or-nothing) + abort-with-zero-writes; unit + integration tests |
+| M2-S01-L3 | Unverified current kid | Low | High | FIXED | Current-kid rows trusted by prefix. Trial-decrypt in `classify_value`; corrupt rows reported, never counted current; tests |
 | M2-SCAN-01 | push.py urlopen | — | High | FALSE POSITIVE | Bandit B310 on fixed https Expo constant; suppression corrected to `# nosec` |
 | M2-SCAN-02 | PROJECT_STATE.md | — | High | FALSE POSITIVE | Gitleaks `generic-api-key` on prose "HS256-forged" in old commit; allowlist at S14 |
 

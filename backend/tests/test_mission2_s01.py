@@ -375,6 +375,192 @@ def test_magic_checks_reject_polyglots():
         validate_upload("a.csv", b"\xef\xbb\xbf<HTML>hi")
 
 
+def test_external_url_cleaner_rejects_phishing_schemes():
+    """S01-M5 (unit): javascript:/data:/scheme-less values rejected, http(s)
+    accepted and trimmed."""
+    import pytest
+
+    from app.utils.validators import clean_external_url
+
+    assert clean_external_url("  https://docs.example.com/x  ") == "https://docs.example.com/x"
+    assert clean_external_url(None) is None
+    assert clean_external_url("   ") is None
+    for bad in (
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "data:text/html,<h1>x",
+        "notaurl",
+        "ftp://x/y",
+        "//evil.test/x",
+    ):
+        with pytest.raises(ValueError):
+            clean_external_url(bad)
+
+
+async def test_resource_external_url_validated_at_endpoint(admin_no_totp, owner_session):
+    """S01-M5 (endpoint): stored external URLs pass through the validator."""
+    from app.db.session import engine as app_engine
+
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            r = await ac.post(
+                f"{API}/auth/login",
+                data={"username": admin_no_totp["email"], "password": admin_no_totp["password"]},
+            )
+            assert r.status_code == 200, r.text
+            h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+            r = await ac.post(
+                f"{API}/resources",
+                headers=h,
+                data={
+                    "title": "X",
+                    "category": "Circular",
+                    "external_url": "javascript:alert(1)",
+                },
+            )
+            assert r.status_code == 400, r.text
+            r = await ac.post(
+                f"{API}/resources",
+                headers=h,
+                data={
+                    "title": "X",
+                    "category": "Circular",
+                    "external_url": "https://docs.example.com/x",
+                },
+            )
+            assert r.status_code in (200, 201), r.text
+    finally:
+        await app_engine.dispose()
+    await owner_session.execute(
+        text("DELETE FROM resources WHERE school_id = :s"), {"s": str(admin_no_totp["sid"])}
+    )
+    await owner_session.commit()
+
+
+def test_reencrypt_classify_matrix(monkeypatch):
+    """S01-M2/L3 (unit): current-kid rows must trial-decrypt; corrupt ones
+    (even with a matching prefix) fail; plaintext rewrites."""
+    from cryptography.fernet import Fernet
+
+    import reencrypt_pii
+
+    k = Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", f"v7:{k}")
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY_PREVIOUS", None)
+    good = f"v7${Fernet(k.encode()).encrypt(b'PII').decode()}"
+    assert reencrypt_pii.classify_value(good, "v7$")[0] == "current"
+    assert reencrypt_pii.classify_value("v7$garbage!!!", "v7$")[0] == "failed"
+    kind, cipher = reencrypt_pii.classify_value("plaintext", "v7$")
+    assert kind == "pending" and cipher.startswith("v7$")
+
+
+async def test_reencrypt_apply_is_all_or_nothing(owner_session, monkeypatch):
+    """S01-M2: one undecryptable row aborts the whole apply with ZERO writes
+    (previously: partial commit + exit 1)."""
+    import uuid
+
+    from cryptography.fernet import Fernet
+
+    import reencrypt_pii
+
+    k = Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", f"v7:{k}")
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY_PREVIOUS", None)
+    s = owner_session
+    suf = uuid.uuid4().hex[:8]
+    sid = (
+        await s.execute(
+            text(
+                "INSERT INTO schools (name, subdomain, status) VALUES (:n, :s, 'Trial') RETURNING id"
+            ),
+            {"n": f"RX {suf}", "s": f"rx-{suf}"},
+        )
+    ).scalar()
+
+    async def mk(pen):
+        return await s.execute(
+            text(
+                "INSERT INTO students (school_id, parent_id, admission_number,"
+                " first_name, last_name, dob, pen_number)"
+                " VALUES (:s, (SELECT id FROM parents WHERE school_id = :s LIMIT 1),"
+                " :a, 'R', 'X', '2015-01-01', :p) RETURNING id"
+            ),
+            {"s": str(sid), "a": f"RX-{suf}-{uuid.uuid4().hex[:4]}", "p": pen},
+        )
+
+    await s.execute(text("INSERT INTO parents (school_id) VALUES (:s)"), {"s": str(sid)})
+    good_id = (await mk("PLAINTEXT-PEN")).scalar()
+    await mk("v9$garbage!!!")
+    await s.commit()
+    try:
+        code = await reencrypt_pii.run_pass(s, True, "v7$", targets=[("students", "pen_number")])
+        assert code == 1
+        await s.rollback()  # drop the pass's reads; assert persisted state below
+        kept = (
+            await s.execute(
+                text("SELECT pen_number FROM students WHERE id = :i"), {"i": str(good_id)}
+            )
+        ).scalar()
+        assert kept == "PLAINTEXT-PEN"  # untouched: zero writes on abort
+    finally:
+        await s.execute(text("DELETE FROM students WHERE school_id = :s"), {"s": str(sid)})
+        await s.execute(text("DELETE FROM parents WHERE school_id = :s"), {"s": str(sid)})
+        await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": str(sid)})
+        await s.commit()
+
+
+async def test_reencrypt_apply_rewrites_clean_set(owner_session, monkeypatch):
+    """S01-M2 (positive): a fully convertible set rewrites and decrypts back."""
+    import uuid
+
+    from cryptography.fernet import Fernet
+
+    import reencrypt_pii
+
+    k = Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", f"v7:{k}")
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY_PREVIOUS", None)
+    s = owner_session
+    suf = uuid.uuid4().hex[:8]
+    sid = (
+        await s.execute(
+            text(
+                "INSERT INTO schools (name, subdomain, status) VALUES (:n, :s, 'Trial') RETURNING id"
+            ),
+            {"n": f"RY {suf}", "s": f"ry-{suf}"},
+        )
+    ).scalar()
+    await s.execute(text("INSERT INTO parents (school_id) VALUES (:s)"), {"s": str(sid)})
+    rid = (
+        await s.execute(
+            text(
+                "INSERT INTO students (school_id, parent_id, admission_number,"
+                " first_name, last_name, dob, pen_number)"
+                " VALUES (:s, (SELECT id FROM parents WHERE school_id = :s LIMIT 1),"
+                " :a, 'R', 'Y', '2015-01-01', 'PLAINTEXT-PEN') RETURNING id"
+            ),
+            {"s": str(sid), "a": f"RY-{suf}"},
+        )
+    ).scalar()
+    await s.commit()
+    try:
+        assert (
+            await reencrypt_pii.run_pass(s, True, "v7$", targets=[("students", "pen_number")]) == 0
+        )
+        await s.commit()
+        val = (
+            await s.execute(text("SELECT pen_number FROM students WHERE id = :i"), {"i": str(rid)})
+        ).scalar()
+        assert val.startswith("v7$")
+        assert Fernet(k.encode()).decrypt(val.split("$", 1)[1].encode()).decode() == "PLAINTEXT-PEN"
+    finally:
+        await s.execute(text("DELETE FROM students WHERE school_id = :s"), {"s": str(sid)})
+        await s.execute(text("DELETE FROM parents WHERE school_id = :s"), {"s": str(sid)})
+        await s.execute(text("DELETE FROM schools WHERE id = :s"), {"s": str(sid)})
+        await s.commit()
+
+
 async def test_setup_ticket_cannot_verify_to_full_tokens(admin_no_totp, monkeypatch):
     """S01 auth-F1 (endpoint): with REQUIRE_ADMIN_MFA on, the setup ticket
     from login must NOT mint tokens at /verify — only /setup+/enable."""

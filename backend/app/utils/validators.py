@@ -161,12 +161,15 @@ def clean_bank_account(value):
     return digits
 
 
-def clean_external_url(value):
+def clean_external_url(value, *, what: str = "link"):
+    """Normalize an operator-supplied external URL, rejecting non-http(s)
+    schemes (javascript:/data: phishing) and malformed values. Used everywhere
+    a stored URL is later served back as a download link (S01-M5)."""
     if value is None:
         return None
     s = str(value).strip()
     if not s:
         return None
     if not is_valid_http_url(s):
-        raise ValueError("Invalid payment URL (must be a valid http:// or https:// link).")
+        raise ValueError(f"Invalid {what} (must be a valid http:// or https:// link).")
     return s

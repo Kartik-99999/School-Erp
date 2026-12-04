@@ -844,7 +844,12 @@ async def submit_homework(
     if not student:
         raise HTTPException(status_code=404, detail="Student profile not found")
 
-    url = (file_url or "").strip() or None
+    from app.utils.validators import clean_external_url as _clean_url
+
+    try:
+        url = _clean_url(file_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     storage_key = None
     if file is not None and file.filename:
         content = await read_bounded_upload(file, MAX_DOC_BYTES)

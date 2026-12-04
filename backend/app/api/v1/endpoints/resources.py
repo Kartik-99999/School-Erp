@@ -21,6 +21,7 @@ from app.utils.cloudinary import (
     upload_private,
     validate_upload,
 )
+from app.utils.validators import clean_external_url
 
 router = APIRouter()
 
@@ -130,7 +131,10 @@ async def create_resource(
         file_name = safe_name
         file_type = ext.lstrip(".")
 
-    ext_url = (external_url or "").strip() or None
+    try:
+        ext_url = clean_external_url(external_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not file_url and not ext_url:
         raise HTTPException(status_code=400, detail="Provide a file or an external URL.")
 

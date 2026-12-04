@@ -45,6 +45,7 @@ from app.utils.cloudinary import (
 )
 from app.utils.masking import drop_masked_pii
 from app.utils.pdf import generate_pdf
+from app.utils.validators import clean_external_url
 
 router = APIRouter()
 
@@ -517,7 +518,10 @@ async def add_student_document(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    url = (document_url or "").strip() or None
+    try:
+        url = clean_external_url(document_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     storage_key = None
     if file is not None and file.filename:
         content = await read_bounded_upload(file, MAX_DOC_BYTES)

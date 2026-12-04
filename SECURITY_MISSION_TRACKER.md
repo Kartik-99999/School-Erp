@@ -90,3 +90,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - FALSE POSITIVES with evidence: recovery rate limit (limiter exists),
   MFA TTL (already 5 min), preauth search_path (pinned 6/6 + verified).
 - Suite: 286/286 green.
+
+## S01 batch 8
+- FIXED M2-S01-M5 (external URL validation on 3 link fields), M2-S01-M2
+  (all-or-nothing reencrypt), M2-S01-L3 (verified-current classification).
+- Suite: 291/291 green.
