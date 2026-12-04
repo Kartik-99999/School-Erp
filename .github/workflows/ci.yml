@@ -126,6 +126,8 @@ jobs:
         run: npm ci
       - name: Type check
         run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
       - name: npm audit (report; non-gating)
         # Informational (highs are dev-CLI/bundler-only; see tracker).
         run: npm audit --audit-level=high || true

@@ -26,7 +26,8 @@
   "devDependencies": {
     "@expo/ngrok": "^4.1.3",
     "@types/react": "~19.2.2",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",
@@ -36,7 +37,8 @@
     "device": "EXPO_PUBLIC_DEV_FAKE_ROLE=Student EXPO_PUBLIC_SCHOOL_NAME=\"Demo School\" expo start",
     "prebuild": "expo prebuild && node scripts/pin-gradle.js",
     "pin-gradle": "node scripts/pin-gradle.js",
-    "postinstall": "node scripts/pin-gradle.js"
+    "postinstall": "node scripts/pin-gradle.js",
+    "test": "vitest run"
   },
   "private": true
 }
