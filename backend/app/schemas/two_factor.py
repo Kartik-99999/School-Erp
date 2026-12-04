@@ -37,6 +37,11 @@ class TwoFactorVerifyLoginRequest(BaseModel):
     code: str  # a TOTP code or a single-use recovery code
 
 
+class TwoFactorAdminResetRequest(BaseModel):
+    user_id: str  # the locked-out account to de-enroll
+    password: str  # the REQUESTER's password (re-auth for this sensitive op)
+
+
 class LoginChallengeResponse(BaseModel):
     """Body /auth/login returns (HTTP 200) instead of tokens when the account has 2FA."""
 

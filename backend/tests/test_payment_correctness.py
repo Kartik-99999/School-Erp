@@ -198,7 +198,14 @@ def _mock_rzp(
         return_value={"items": payments if payments is not None else []}
     )
     client.payment.fetch = MagicMock(
-        return_value={"status": payment_status, "amount": payment_amount}
+        # Real payment.fetch always includes order_id + currency; required by
+        # the order-binding (S01-PAY-F7) and currency (S01-PAY-F10) checks.
+        return_value={
+            "status": payment_status,
+            "amount": payment_amount,
+            "order_id": order_id,
+            "currency": "INR",
+        }
     )
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
     monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
@@ -320,6 +327,175 @@ async def test_unauthorized_payment_attempts_fail(pay, ac, owner_session, monkey
     assert (await ac.post(f"{API}/fees/payments/online/reconcile")).status_code == 401
 
 
+async def test_verify_enforces_order_ownership(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F6: a student can verify only their own order — student 2
+    presenting student 1's valid triple gets 403, not a receipt."""
+    _mock_rzp(monkeypatch, notes=_notes(pay, "s1"), payment_amount=19999)
+    h1 = await _login(ac, pay["s1"])
+    h2 = await _login(ac, pay["s2"])
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    triple = {
+        "razorpay_order_id": "order_1",
+        "razorpay_payment_id": pid,
+        "razorpay_signature": "sig",
+    }
+    r = await ac.post(f"{API}/fees/payments/online/verify", headers=h2, json=triple)
+    assert r.status_code == 403, r.text
+    assert await _receipt_count(owner_session, pid) == 0
+    r = await ac.post(f"{API}/fees/payments/online/verify", headers=h1, json=triple)
+    assert r.status_code == 200, r.text
+    assert await _receipt_count(owner_session, pid) == 1
+
+
+async def test_settle_rejects_payment_bound_to_another_order(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F7: a captured payment whose order_id differs from the order
+    being settled is rejected loudly (400) instead of settling the dues."""
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    client.payment.fetch = MagicMock(
+        return_value={
+            "status": "captured",
+            "amount": 19999,
+            "order_id": "order_OTHER",
+            "currency": "INR",
+        }
+    )
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 400, r.text
+    assert "does not belong to this order" in r.text
+    assert await _receipt_count(owner_session, pid) == 0
+
+
+async def test_get_captured_paise_currency_matrix():
+    """S01-PAY-F10 unit matrix: INR settles, explicit non-INR is a permanent
+    400, missing currency is an unverifiable 502."""
+    from fastapi import HTTPException
+
+    from app.utils import razorpay as rz
+
+    async def run(payment):
+        client = MagicMock()
+        client.payment.fetch = MagicMock(return_value=payment)
+        return await rz.get_captured_paise(client, "pay_x", expected_order_id="order_1")
+
+    assert (
+        await run({"status": "captured", "amount": 19999, "order_id": "order_1", "currency": "INR"})
+        == 19999
+    )
+    try:
+        await run({"status": "captured", "amount": 19999, "order_id": "order_1", "currency": "USD"})
+    except HTTPException as e:
+        assert e.status_code == 400 and "USD" in e.detail
+    else:
+        raise AssertionError("non-INR payment must be rejected")
+    try:
+        await run({"status": "captured", "amount": 19999, "order_id": "order_1"})
+    except HTTPException as e:
+        assert e.status_code == 502
+    else:
+        raise AssertionError("currency-less payment must be unverifiable")
+
+
+async def test_settle_rejects_non_inr_payment(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F10: a captured non-INR payment never settles INR dues."""
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    client.payment.fetch = MagicMock(
+        return_value={
+            "status": "captured",
+            "amount": 19999,
+            "order_id": "order_1",
+            "currency": "USD",
+        }
+    )
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 400, r.text
+    assert "not INR" in r.text
+    assert await _receipt_count(owner_session, pid) == 0
+
+
+async def test_settle_surplus_captured_flagged_in_audit(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F3: captured > allocated books the allocation and flags the
+    surplus in the audit summary instead of losing it."""
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=25000)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 25000)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+    assert await _receipt_count(owner_session, pid) == 1
+    await owner_session.rollback()
+    summary = (
+        await owner_session.execute(
+            text(
+                "SELECT summary FROM audit_logs WHERE school_id = CAST(:s AS uuid)"
+                " AND action = 'fee.online_payment.recorded' ORDER BY created_at DESC LIMIT 1"
+            ),
+            {"s": pay["school"]},
+        )
+    ).scalar()
+    assert "SURPLUS" in summary and "25000p" in summary and "19999p" in summary, summary
+
+
+async def test_reconcile_flags_multiple_captured(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F5: two captured payments for one order settle once and raise a
+    multiple_captured audit flag for the unbooked extra."""
+    h = await _login(ac, pay["admin"])
+    pid1, pid2 = f"pay_{uuid.uuid4().hex[:10]}", f"pay_{uuid.uuid4().hex[:10]}"
+    _mock_rzp(
+        monkeypatch,
+        notes=_notes(pay),
+        payment_amount=19999,
+        payments=[
+            {"id": pid1, "status": "captured", "amount": 19999},
+            {"id": pid2, "status": "captured", "amount": 19999},
+        ],
+    )
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '1 hour'"
+            " WHERE razorpay_order_id = 'order_1'"
+        )
+    )
+    await owner_session.commit()
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["data"]["settled"]) == 1
+    assert await _receipt_count(owner_session, pid1) == 1
+    assert await _receipt_count(owner_session, pid2) == 0
+    await owner_session.rollback()
+    n = (
+        await owner_session.execute(
+            text(
+                "SELECT count(*) FROM audit_logs WHERE school_id = CAST(:s AS uuid)"
+                " AND action = 'fee.reconcile.multiple_captured'"
+            ),
+            {"s": pay["school"]},
+        )
+    ).scalar()
+    assert n == 1, "double-charge must leave exactly one audit flag"
+
+
 async def test_refund_reverses_dues_idempotently(pay, ac, owner_session, monkeypatch):
     _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
     pid = f"pay_{uuid.uuid4().hex[:10]}"
@@ -361,6 +537,61 @@ async def test_refund_reverses_dues_idempotently(pay, ac, owner_session, monkeyp
     )
     assert st == "Refunded"
     assert Decimal(sched["amount_paid"]) == Decimal("0") and sched["status"] == "Pending"
+
+
+async def test_concurrent_refunds_reverse_dues_once(pay, ac, owner_session, monkeypatch):
+    """S01-PAY-F4: two simultaneous refund events for one payment reverse the
+    dues exactly once (receipt row-locked; the loser no-ops).
+
+    Drives record_refund directly on separate engines: same-process HTTP
+    pairs were observed to serialize end-to-end (no overlap), which cannot
+    exercise the race."""
+    from app.models.school import School
+    from app.services.payments import record_refund
+
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+
+    async def one():
+        eng = create_async_engine(settings.async_database_uri)
+        S = async_sessionmaker(bind=eng, class_=AsyncSession, expire_on_commit=False)
+        async with S() as s:
+            school = await s.get(School, pay["school"])
+            await record_refund(s, school, pid, "rf_1", 19999)
+        await eng.dispose()
+
+    await asyncio.gather(one(), one())
+    await owner_session.rollback()
+    sched = (
+        (
+            await owner_session.execute(
+                text("SELECT amount_paid, status FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+                {"i": pay["schedules"]["s1"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    # Settled 199.99 then reversed exactly once: back to 0/Pending, never negative.
+    assert Decimal(sched["amount_paid"]) == Decimal("0") and sched["status"] == "Pending"
+    # The loser must no-op BEFORE writing: exactly one reversal audit row.
+    n = (
+        await owner_session.execute(
+            text(
+                "SELECT count(*) FROM audit_logs a JOIN fee_receipts r"
+                " ON r.id = CAST(a.entity_id AS uuid)"
+                " WHERE a.action = 'fee.refund.recorded' AND r.transaction_reference = :p"
+            ),
+            {"p": pid},
+        )
+    ).scalar()
+    assert n == 1
 
 
 async def test_refund_created_ignored_and_partial_leaves_dues(pay, ac, owner_session, monkeypatch):
@@ -823,12 +1054,25 @@ async def test_reconcile_failure_leaves_no_phantom_receipt(pay, ac, owner_sessio
         return_value={"id": "order_1", "notes": _notes(pay), "status": "paid"}
     )
     client.order.payments = MagicMock(return_value={"items": [{"id": pid, "status": "captured"}]})
-    client.payment.fetch = MagicMock(return_value={"status": "captured", "amount": 19999})
+    # Full-fidelity mock (order_id + currency): without order_id the settle
+    # fails at the F7 binding check and this test never exercises the
+    # dues-changed savepoint path it exists for.
+    client.payment.fetch = MagicMock(
+        return_value={
+            "status": "captured",
+            "amount": 19999,
+            "order_id": "order_1",
+            "currency": "INR",
+        }
+    )
     monkeypatch.setattr("app.api.v1.endpoints.fees.get_client", lambda k, s: client)
     monkeypatch.setattr("app.services.payments.get_client", lambda k, s: client)
     r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
     assert r.status_code == 200, r.text
-    assert len(r.json()["data"]["errors"]) == 1
+    errors = r.json()["data"]["errors"]
+    assert len(errors) == 1
+    # Must fail at dues validation (past binding + currency), not earlier.
+    assert "dues may have changed" in errors[0]["detail"], errors
     assert await _receipt_count(owner_session, pid) == 0
     await owner_session.rollback()
     paid = (
@@ -872,4 +1116,213 @@ async def test_reconcile_settles_missed_webhook(pay, ac, owner_session, monkeypa
     assert await _receipt_count(owner_session, pid) == 1
     # Second run finds nothing to do.
     r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.json()["data"]["settled"] == []
+
+
+async def test_duplicate_receipt_reference_rejected_by_db(pay, owner_session):
+    """S01 payments-F1: the DB unique backstop (0007) rejects a second receipt
+    with the same (school_id, transaction_reference)."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    s = owner_session
+    base = {
+        "s": pay["school"],
+        "st": pay["students"]["s1"],
+        "mode": "Razorpay",
+        "ref": f"DUP-{uuid.uuid4().hex[:8]}",
+    }
+    await s.execute(
+        text(
+            "INSERT INTO fee_receipts (school_id, student_id, receipt_number,"
+            " total_amount, payment_mode, transaction_reference)"
+            " VALUES (:s, :st, :n, 199.99, :mode, :ref)"
+        ),
+        {**base, "n": f"RCPT-A-{uuid.uuid4().hex[:8]}"},
+    )
+    await s.commit()
+    with pytest.raises(IntegrityError):
+        await s.execute(
+            text(
+                "INSERT INTO fee_receipts (school_id, student_id, receipt_number,"
+                " total_amount, payment_mode, transaction_reference)"
+                " VALUES (:s, :st, :n, 199.99, :mode, :ref)"
+            ),
+            {**base, "n": f"RCPT-B-{uuid.uuid4().hex[:8]}"},
+        )
+        await s.commit()
+    await s.rollback()
+
+
+async def test_concurrent_adhoc_dues_bill_once(pay, owner_session):
+    """S01 payments-F9: two concurrent identical ad-hoc dues yield one row —
+    the loser of the unique-index race returns the winner's due."""
+    from app.crud.crud_fees import create_adhoc_due
+
+    # Same label for both racers: fix one label up front.
+    label = f"RACE-{uuid.uuid4().hex[:8]}"
+
+    async def attempt_fixed():
+        eng = create_async_engine(settings.async_database_uri)
+        S = async_sessionmaker(bind=eng, class_=AsyncSession, expire_on_commit=False)
+        async with S() as s:
+            due = await create_adhoc_due(s, pay["school"], pay["students"]["s1"], 500, label)
+            await s.commit()
+            return str(due.id)
+
+    a, b = await asyncio.gather(attempt_fixed(), attempt_fixed())
+    assert a == b
+    n = (
+        await owner_session.execute(
+            text("SELECT count(*) FROM fee_schedules WHERE school_id = :s AND label = :l"),
+            {"s": pay["school"], "l": label},
+        )
+    ).scalar()
+    assert n == 1
+
+
+async def test_webhook_malformed_and_empty_intent_400(pay, ac, owner_session, monkeypatch):
+    """S17: corrupt or allocation-less order notes fail closed (400), with no
+    receipt and no dues movement."""
+    from unittest.mock import MagicMock
+
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    for bad_intent, pid in (
+        ("not-json{{{", f"pay_{uuid.uuid4().hex[:10]}"),
+        ("[]", f"pay_{uuid.uuid4().hex[:10]}"),
+    ):
+        client.order.fetch = MagicMock(
+            return_value={
+                "id": "order_1",
+                "status": "paid",
+                "notes": {"school": pay["school"], "intent": bad_intent},
+            }
+        )
+        r = await ac.post(
+            f"{API}/fees/payments/online/webhook/{pay['school']}",
+            content=json.dumps(_captured_event("order_1", pid, 19999)),
+            headers={"X-Razorpay-Signature": "ok"},
+        )
+        assert r.status_code == 400, (bad_intent, r.text)
+        assert await _receipt_count(owner_session, pid) == 0
+
+
+async def test_resettle_returns_existing_receipt(pay, ac, owner_session, monkeypatch):
+    """S17: settling an already-settled intent returns the original receipt
+    (idempotent) instead of crediting dues twice."""
+    from sqlalchemy.future import select
+
+    from app.models.school import School
+    from app.services.payments import record_online_payment
+
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 200, r.text
+    first = (
+        await owner_session.execute(
+            text("SELECT id FROM fee_receipts WHERE transaction_reference = :p"), {"p": pid}
+        )
+    ).scalar()
+    school = (
+        (await owner_session.execute(select(School).filter(School.id == pay["school"])))
+        .scalars()
+        .first()
+    )
+    again = await record_online_payment(owner_session, school, "order_1", pid)
+    assert str(again.id) == str(first)
+    assert await _receipt_count(owner_session, pid) == 1
+    paid = (
+        await owner_session.execute(
+            text("SELECT amount_paid FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+            {"i": pay["schedules"]["s1"]},
+        )
+    ).scalar()
+    assert paid == Decimal("199.99")  # credited once, not twice
+
+
+async def test_offline_duplicate_reference_idempotent(pay, ac, owner_session):
+    """S17: two concurrent offline posts with one transaction reference yield
+    one receipt; the race loser receives the winner (200), not a 400 that a
+    teller would retry into a double charge."""
+    body = {
+        "student_id": pay["students"]["s1"],
+        "payment_mode": "Cash",
+        "transaction_reference": f"DUP-{uuid.uuid4().hex[:8]}",
+        "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+    }
+    h = await _login(ac, pay["admin"])
+    r1, r2 = await asyncio.gather(
+        ac.post(f"{API}/fees/payments/offline", headers=h, json=body),
+        ac.post(f"{API}/fees/payments/offline", headers=h, json=body),
+    )
+    assert r1.status_code == 200, r1.text
+    assert r2.status_code == 200, r2.text
+    assert r1.json()["data"]["id"] == r2.json()["data"]["id"]
+    n = (
+        await owner_session.execute(
+            text("SELECT count(*) FROM fee_receipts WHERE transaction_reference = :r"),
+            {"r": body["transaction_reference"]},
+        )
+    ).scalar()
+    assert n == 1
+    paid = (
+        await owner_session.execute(
+            text("SELECT amount_paid FROM fee_schedules WHERE id = CAST(:i AS uuid)"),
+            {"i": pay["schedules"]["s1"]},
+        )
+    ).scalar()
+    assert paid == Decimal("199.99")
+
+
+async def test_gateway_errors_map_to_502(pay, ac, owner_session, monkeypatch):
+    """S17: Razorpay SDK failures surface as retriable 502s, never 500s."""
+    from unittest.mock import MagicMock
+
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    pid = f"pay_{uuid.uuid4().hex[:10]}"
+    client.order.fetch = MagicMock(side_effect=Exception("gateway down"))
+    r = await ac.post(
+        f"{API}/fees/payments/online/webhook/{pay['school']}",
+        content=json.dumps(_captured_event("order_1", pid, 19999)),
+        headers={"X-Razorpay-Signature": "ok"},
+    )
+    assert r.status_code == 502, r.text
+    assert await _receipt_count(owner_session, pid) == 0
+
+
+async def test_reconcile_marks_unpaid_intent_pending(pay, ac, owner_session, monkeypatch):
+    """S17: an intent whose order never paid lands in still_pending (and an
+    intent row that vanished mid-run lands in errors, not a crash)."""
+    h = await _login(ac, pay["admin"])
+    _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    r = await ac.post(
+        f"{API}/fees/payments/online/initiate",
+        headers=h,
+        json={
+            "amount": "199.99",
+            "student_id": pay["students"]["s1"],
+            "allocations": [{"fee_schedule_id": pay["schedules"]["s1"], "amount": "199.99"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    await owner_session.execute(
+        text(
+            "UPDATE payment_intents SET created_at = now() - interval '1 hour',"
+            " razorpay_order_id = 'order_unpaid'"
+            " WHERE razorpay_order_id = 'order_1'"
+        )
+    )
+    await owner_session.commit()
+    from unittest.mock import MagicMock
+
+    client = _mock_rzp(monkeypatch, notes=_notes(pay), payment_amount=19999)
+    client.order.fetch = MagicMock(return_value={"id": "order_unpaid", "status": "created"})
+    r = await ac.post(f"{API}/fees/payments/online/reconcile", headers=h)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["data"]["still_pending"]) == 1
     assert r.json()["data"]["settled"] == []

@@ -1,0 +1,66 @@
+{
+  "_comment": "Governed Trivy ignore entries (G03). Every non-comment line in .trivyignore MUST have an entry here, and every entry MUST carry explicit non-pending owner approval plus an unexpired review date — otherwise scripts/trivy-gate.py (CI security job) fails. The scanner-layer phantom: trivy attributes setuptools@70.3.0 to the python:3.12-slim-bookworm base layer although the merged image filesystem carries only setuptools 84.2.1 (proven via pip list + site-packages + dist-info search on the built image); new CVE IDs attach to the same phantom and each needs review here, never silent passage.",
+  "exceptions": [
+    {
+      "advisory": "CVE-2025-47273",
+      "package": "setuptools",
+      "phantom_version": "70.3.0",
+      "installed": "84.2.1",
+      "severity": "high",
+      "scope": "backend image (erp-backend:ci) base-layer record only; merged filesystem unaffected",
+      "justification": "Scanner-layer attribution artifact: no 70.3.0 files exist anywhere in the built image (pip list, site-packages inspection, and trivy's own --list-all-pkgs agree). The vulnerable version is not installed software.",
+      "evidence": [
+        "docker run erp-backend:ci pip list shows setuptools 84.2.1 only",
+        "site-packages + dist-info search finds no 70.3.0 remnants",
+        "unfiltered trivy scan attributes the ID to 70.3.0 exclusively"
+      ],
+      "owner": "PENDING — requires repo owner sign-off (requested in PR #25)",
+      "review_by": "2027-06-04",
+      "retire_on": [
+        "python base-image minor bump removing the 70.3.0 layer record",
+        "setuptools major upgrade changing the attribution"
+      ],
+      "approval_requested": "PR #25 (merge review)"
+    },
+    {
+      "advisory": "CVE-2026-59890",
+      "package": "setuptools",
+      "phantom_version": "70.3.0",
+      "installed": "84.2.1",
+      "severity": "medium",
+      "scope": "backend image (erp-backend:ci) base-layer record only; merged filesystem unaffected",
+      "justification": "Same phantom setuptools@70.3.0 as CVE-2025-47273, new ID. Re-proven 2026-12-04: merged image fs carries only setuptools 84.2.1.",
+      "evidence": [
+        "docker run erp-backend:ci pip list shows setuptools 84.2.1 only",
+        "CI sarif attributes CVE-2026-59890 to installed version 70.3.0 exclusively"
+      ],
+      "owner": "PENDING — requires repo owner sign-off (requested in PR #25)",
+      "review_by": "2027-06-04",
+      "retire_on": [
+        "python base-image minor bump removing the 70.3.0 layer record",
+        "setuptools major upgrade changing the attribution"
+      ],
+      "approval_requested": "PR #25 (merge review)"
+    },
+    {
+      "advisory": "GHSA-xmj3-9gf7-h52w",
+      "package": "setuptools",
+      "phantom_version": "70.3.0",
+      "installed": "84.2.1",
+      "severity": "low",
+      "scope": "backend image (erp-backend:ci) base-layer record only; merged filesystem unaffected",
+      "justification": "Same phantom setuptools@70.3.0 as CVE-2025-47273, new ID. Re-proven 2026-12-04: merged image fs carries only setuptools 84.2.1.",
+      "evidence": [
+        "docker run erp-backend:ci pip list shows setuptools 84.2.1 only",
+        "CI sarif attributes GHSA-xmj3-9gf7-h52w to installed version 70.3.0 exclusively"
+      ],
+      "owner": "PENDING — requires repo owner sign-off (requested in PR #25)",
+      "review_by": "2027-06-04",
+      "retire_on": [
+        "python base-image minor bump removing the 70.3.0 layer record",
+        "setuptools major upgrade changing the attribution"
+      ],
+      "approval_requested": "PR #25 (merge review)"
+    }
+  ]
+}

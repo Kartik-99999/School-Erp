@@ -48,6 +48,41 @@ def current_code(secret: str) -> str:
     return pyotp.TOTP(secret).now()
 
 
+def code_for_step(secret: str, offset: int = 0) -> str:
+    """The TOTP value ``offset`` steps from now (±1 verify under the drift
+    window). Test utility: after enrollment consumes the current step, a
+    login can use offset +1 without wall-clock waits."""
+    import time
+
+    return pyotp.TOTP(secret).at((int(time.time()) // 30 + offset) * 30)
+
+
+def totp_matched_step(secret: str, code: str) -> int | None:
+    """The 30s counter a code matches (within ±1 step), or None if invalid.
+
+    Same acceptance window as :func:`verify_totp`, but reports WHICH step
+    matched so verification can enforce strictly-increasing steps (S07
+    replay guard) instead of merely re-checking validity.
+    """
+    import hmac
+    import time
+
+    if not secret or not code:
+        return None
+    code = code.strip().replace(" ", "")
+    if not code.isdigit():
+        return None
+    try:
+        totp = pyotp.TOTP(secret)
+        now = int(time.time()) // 30
+        for step in (now - _VALID_WINDOW, now, now + _VALID_WINDOW):
+            if hmac.compare_digest(totp.at(step * 30), code):
+                return step
+    except Exception:
+        return None
+    return None
+
+
 def generate_recovery_codes(n: int = RECOVERY_CODE_COUNT) -> list[str]:
     """``n`` human-friendly single-use recovery codes, e.g. ``a1b2c3d4-e5f6g7h8``."""
     codes = []

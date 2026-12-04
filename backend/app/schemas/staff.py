@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr
 
+from app.schemas.fees import Money, MoneyFloat
+
 
 class LeaveStatus(str, Enum):
     PENDING = "Pending"
@@ -74,11 +76,11 @@ class StaffDocumentResponse(StaffDocumentBase):
 
 class StaffSalaryStructureBase(BaseModel):
     staff_id: UUID
-    basic_salary: float
-    hra: float
-    da: float
-    allowances: Dict[str, float] = {}
-    deductions: Dict[str, float] = {}
+    basic_salary: Money
+    hra: Money
+    da: Money
+    allowances: Dict[str, MoneyFloat] = {}
+    deductions: Dict[str, MoneyFloat] = {}
 
 
 class StaffSalaryStructureCreate(StaffSalaryStructureBase):
@@ -86,11 +88,11 @@ class StaffSalaryStructureCreate(StaffSalaryStructureBase):
 
 
 class StaffSalaryStructureUpdate(BaseModel):
-    basic_salary: Optional[float] = None
-    hra: Optional[float] = None
-    da: Optional[float] = None
-    allowances: Optional[Dict[str, float]] = None
-    deductions: Optional[Dict[str, float]] = None
+    basic_salary: Optional[Money] = None
+    hra: Optional[Money] = None
+    da: Optional[Money] = None
+    allowances: Optional[Dict[str, MoneyFloat]] = None
+    deductions: Optional[Dict[str, MoneyFloat]] = None
 
 
 class StaffSalaryStructureResponse(StaffSalaryStructureBase):

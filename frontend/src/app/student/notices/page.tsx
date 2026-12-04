@@ -150,7 +150,7 @@ export default function StudentFeedPage() {
                     href={att.url}
                     download
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="flex items-center justify-between p-4 bg-surface border border-border rounded-card hover:bg-surface transition-colors cursor-pointer group"
                   >
                     <div className="flex items-center gap-3">

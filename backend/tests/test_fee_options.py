@@ -153,6 +153,45 @@ async def test_fee_options_roundtrip(admin, app_client):
     assert data["bank_ifsc"] == "SBIN0001234"  # upper-normalized
 
 
+async def test_bank_details_encrypted_at_rest(admin, app_client, owner_session, monkeypatch):
+    """S01-M10: bank fields are Fernet ciphertext on disk, plaintext via API."""
+    from cryptography.fernet import Fernet
+
+    # Force encryption on regardless of the ambient env (CI has no key set).
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    h = await _auth(app_client, admin)
+    acct, ifsc = "987654321098", "HDFC0004321"
+    r = await app_client.put(
+        f"{API}/settings/fee-options",
+        headers=h,
+        json={
+            "bank_transfer_enabled": True,
+            "bank_account_number": acct,
+            "bank_ifsc": ifsc,
+            "bank_account_holder": "Cipher Trust",
+            "bank_upi_id": "ciphertrust@hdfc",
+        },
+    )
+    assert r.status_code == 200, r.text
+    row = (
+        await owner_session.execute(
+            text(
+                "SELECT bank_account_number, bank_ifsc, bank_account_holder, bank_upi_id"
+                " FROM schools WHERE id = :s"
+            ),
+            {"s": admin["school_id"]},
+        )
+    ).one()
+    for stored, plain in zip(row, [acct, ifsc, "Cipher Trust", "ciphertrust@hdfc"]):
+        assert stored != plain and plain not in stored
+        assert "$gAAAA" in stored, stored[:12]  # versioned Fernet token
+    data = (await app_client.get(f"{API}/settings/fee-options", headers=h)).json()["data"]
+    assert data["bank_account_number"] == acct
+    assert data["bank_ifsc"] == ifsc
+    assert data["bank_account_holder"] == "Cipher Trust"
+    assert data["bank_upi_id"] == "ciphertrust@hdfc"
+
+
 async def test_fee_options_reject_bad(admin, app_client):
     h = await _auth(app_client, admin)
     for bad in [

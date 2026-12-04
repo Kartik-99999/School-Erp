@@ -70,7 +70,7 @@ async def record_online_payment(
     # Authoritative capture check: event payloads are hints; the payment fetch
     # is proof. Uncaptured (authorized/failed) payments raise here (502) and are
     # NEVER recorded as settled.
-    captured_paise = await get_captured_paise(client, payment_id)
+    captured_paise = await get_captured_paise(client, payment_id, expected_order_id=order_id)
     try:
         student_uuid = UUID(student_raw)
         allocations = [
@@ -192,6 +192,15 @@ async def record_online_payment(
         intent.status = "settled"
         intent.receipt_id = receipt.id
         db.add(intent)
+    surplus_note = ""
+    if captured_paise > total_alloc_paise:
+        # Captured more than allocated (shouldn't happen — the order amount
+        # is fixed at initiate): dues book the allocation, and the surplus
+        # is flagged for review instead of vanishing from the books.
+        surplus_note = (
+            f" — SURPLUS: captured {captured_paise}p exceeds allocated "
+            f"{total_alloc_paise}p, held for review"
+        )
     await record_audit(
         db,
         action="fee.online_payment.recorded",
@@ -200,7 +209,7 @@ async def record_online_payment(
         entity_id=receipt.id,
         summary=(
             f"Online payment {receipt.total_amount} recorded "
-            f"({receipt.receipt_number}, order {order_id})"
+            f"({receipt.receipt_number}, order {order_id}){surplus_note}"
         ),
     )
     await db.commit()
@@ -226,13 +235,18 @@ async def record_refund(
     """
     if not payment_id:
         return
+    # Row-locked: concurrent refund events for the same payment serialize here,
+    # so the second sees status=Refunded and no-ops instead of double-reversing
+    # the dues (S01-PAY-F4).
     receipt = (
         (
             await db.execute(
-                select(FeeReceipt).filter(
+                select(FeeReceipt)
+                .filter(
                     FeeReceipt.school_id == school.id,
                     FeeReceipt.transaction_reference == payment_id,
                 )
+                .with_for_update()
             )
         )
         .scalars()
@@ -342,10 +356,28 @@ async def reconcile_intents(db: AsyncSession, school: School) -> dict:
             order = await fetch_order(client, intent.razorpay_order_id)
             if order.get("status") == "paid":
                 pays = await fetch_order_payments(client, intent.razorpay_order_id)
-                captured = next((p for p in pays if p.get("status") == "captured"), None)
-                if not captured:
+                captured_list = [p for p in pays if p.get("status") == "captured"]
+                if not captured_list:
                     report["still_pending"].append(str(intent.id))
                     continue
+                if len(captured_list) > 1:
+                    # Double-charge at the gateway: only one payment settles
+                    # these dues, so every extra capture is money collected
+                    # but unbooked unless someone refunds it. Fail visible.
+                    await record_audit(
+                        db,
+                        action="fee.reconcile.multiple_captured",
+                        school_id=school.id,
+                        entity_type="PaymentIntent",
+                        entity_id=intent.id,
+                        summary=(
+                            f"Order {intent.razorpay_order_id} has "
+                            f"{len(captured_list)} captured payments "
+                            f"({', '.join(p.get('id', '?') for p in captured_list)}); "
+                            "settling the first, others need manual refund"
+                        ),
+                    )
+                captured = captured_list[0]
                 # Isolate this settle in a SAVEPOINT: record_online_payment
                 # flushes the receipt BEFORE every allocation validates, so a
                 # mid-settle failure (e.g. dues changed since initiate) must

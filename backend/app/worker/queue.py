@@ -20,6 +20,7 @@ running the handler (see app/worker/worker.py).
 """
 
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Any, Optional
 from uuid import UUID
@@ -30,11 +31,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 
 # A running claim older than this is assumed orphaned (worker died) and
-# becomes reclaimable. Handlers must finish well within it.
+# becomes reclaimable. Long handlers must heartbeat() well within it.
 STALE_CLAIM_TIMEOUT = timedelta(minutes=10)
 
 # Backoff between attempts: 2^attempt seconds, capped.
 BACKOFF_CAP_SECONDS = 300
+
+# Payload bounds (S12): the queue is not a file store. Default 64KB covers
+# parameter-style jobs; row-embedding jobs (csv_import) raise it explicitly.
+DEFAULT_PAYLOAD_MAX_BYTES = 64 * 1024
+
+# Attempt bounds: at least one try, never an unbounded retry storm.
+MIN_ATTEMPTS = 1
+MAX_ATTEMPTS_LIMIT = 20
+
+_KIND_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+class TerminalJobError(Exception):
+    """A handler failure that retries cannot heal (bad payload, missing
+    preconditions): fail() marks the job terminal immediately instead of
+    burning attempts on a guaranteed-identical outcome."""
 
 
 def backoff_for_attempt(attempt: int) -> int:
@@ -50,11 +67,32 @@ async def enqueue(
     idempotency_key: str,
     max_attempts: int = 5,
     run_at: Optional[datetime] = None,
+    payload_max_bytes: int = DEFAULT_PAYLOAD_MAX_BYTES,
 ) -> tuple:
     """Insert a job. Returns (job_id, created): when the idempotency key was
     already enqueued for this school, no row is inserted and the existing job's
-    id is returned with created=False. Commits."""
+    id is returned with created=False. Commits.
+
+    S12 guards: kind shape (matches the DB column + handler registry
+    convention), attempt bounds, payload size cap, non-empty idempotency
+    key. Violations raise ValueError before any write.
+    """
     import json
+
+    if not _KIND_RE.fullmatch(kind or ""):
+        raise ValueError(f"Invalid job kind {kind!r} (want ^[a-z][a-z0-9_]{{0,63}}$).")
+    if not (MIN_ATTEMPTS <= int(max_attempts or 0) <= MAX_ATTEMPTS_LIMIT):
+        raise ValueError(
+            f"max_attempts must be {MIN_ATTEMPTS}..{MAX_ATTEMPTS_LIMIT}, got {max_attempts!r}."
+        )
+    if not idempotency_key or len(idempotency_key) > 128:
+        raise ValueError("idempotency_key must be 1..128 chars.")
+    blob = json.dumps(payload)
+    if len(blob.encode("utf-8")) > payload_max_bytes:
+        raise ValueError(
+            f"Job payload exceeds {payload_max_bytes} bytes "
+            f"({len(blob.encode('utf-8'))}); pass references, not bulk data."
+        )
 
     row = (
         await db.execute(
@@ -68,7 +106,7 @@ async def enqueue(
             {
                 "s": str(school_id),
                 "k": kind,
-                "p": json.dumps(payload),
+                "p": blob,
                 "i": idempotency_key,
                 "m": max_attempts,
                 "r": run_at,
@@ -150,16 +188,16 @@ async def complete(db: AsyncSession, job: dict, result: Optional[dict] = None) -
     await db.commit()
 
 
-async def fail(db: AsyncSession, job: dict, error: str) -> str:
+async def fail(db: AsyncSession, job: dict, error: str, *, terminal: bool = False) -> str:
     """Resolve a failed attempt: re-queue with backoff while attempts remain,
     else mark terminally failed. Returns the new status. Self-scoping (see
-    complete()). Commits."""
+    complete()). Commits. ``terminal=True`` (TerminalJobError) skips retries."""
     attempts, max_attempts = job["attempts"], job["max_attempts"]
     # Discard any partial handler writes first: the failure record must not
     # accidentally commit them.
     await db.rollback()
     await set_tenant(db, job["school_id"])
-    if attempts < max_attempts:
+    if not terminal and attempts < max_attempts:
         delay = backoff_for_attempt(attempts)
         await db.execute(
             text(
@@ -276,3 +314,14 @@ async def set_bypass(db: AsyncSession) -> None:
     (cleared by the claim's own commit). Never called from request handlers
     (those use deps.apply_bypass_context after auth)."""
     await db.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
+
+
+async def heartbeat(db: AsyncSession, job_id: Any) -> None:
+    """Renew a running claim (S12): long handlers call this periodically so a
+    healthy-but-slow job is never mistaken for an orphaned worker and
+    double-executed. Commits only the timestamp."""
+    await db.execute(
+        text("UPDATE background_jobs SET locked_at = now(), updated_at = now() WHERE id = :i"),
+        {"i": str(job_id)},
+    )
+    await db.commit()

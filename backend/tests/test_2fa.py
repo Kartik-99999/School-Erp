@@ -72,7 +72,7 @@ def test_recovery_codes_unique_and_hash_normalization():
 
 def test_mfa_token_roundtrip_and_purpose():
     uid = str(uuid.uuid4())
-    assert verify_mfa_token(create_mfa_token(uid)) == uid
+    assert verify_mfa_token(create_mfa_token(uid, token_version=0, role="Teacher")) == uid
     assert verify_mfa_token("garbage.token.here") is None
     # An access token must NOT validate as an MFA token (purpose claim differs).
     assert verify_mfa_token(create_access_token(subject=uid, role="School Admin")) is None
@@ -228,10 +228,11 @@ async def test_2fa_end_to_end(test_user, owner_session, monkeypatch):
             assert "access_token" not in challenge
             mfa_token = challenge["mfa_token"]
 
-            # 5. Verify with a TOTP -> real tokens.
+            # 5. Verify with a TOTP -> real tokens. Next-step code: the S07
+            # replay guard seeded the enrollment step at enable time.
             r = await ac.post(
                 f"{API}/auth/2fa/verify",
-                json={"mfa_token": mfa_token, "code": twofa.current_code(secret)},
+                json={"mfa_token": mfa_token, "code": twofa.code_for_step(secret, 1)},
             )
             assert r.status_code == 200, r.text
             assert r.json().get("access_token")
@@ -260,18 +261,19 @@ async def test_2fa_end_to_end(test_user, owner_session, monkeypatch):
             )
             assert r.status_code == 400, r.text
 
-            # 8. Status reflects enabled + one recovery code consumed.
+            # 8. Status reflects enabled + two recovery codes consumed (a second
+            # TOTP in the same window would be a replay, so spend a backup code).
             mfa_token = (await _login(ac, email, password)).json()["mfa_token"]
             access = (
                 await ac.post(
                     f"{API}/auth/2fa/verify",
-                    json={"mfa_token": mfa_token, "code": twofa.current_code(secret)},
+                    json={"mfa_token": mfa_token, "code": recovery_codes[1]},
                 )
             ).json()["access_token"]
             auth = {"Authorization": f"Bearer {access}"}
             st = (await ac.get(f"{API}/auth/2fa/status", headers=auth)).json()
             assert st["enabled"] is True
-            assert st["recovery_codes_remaining"] == twofa.RECOVERY_CODE_COUNT - 1
+            assert st["recovery_codes_remaining"] == twofa.RECOVERY_CODE_COUNT - 2
 
             # 9. Disable needs the account password; then login issues tokens again.
             assert (

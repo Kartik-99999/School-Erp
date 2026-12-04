@@ -18,14 +18,16 @@
 name: Deploy (production)
 
 on:
-  workflow_run:
+  # workflow_run is flagged by scanners, but this is the safe pattern (S14):
+  # only CI runs on main can trigger, only on success, and only the exact
+  # CI-verified SHA deploys. Fork PRs never run on main and cannot trigger.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["CI"]
     types: [completed]
     branches: [main]
   workflow_dispatch: {}
 
-permissions:
-  contents: read
+permissions: {} # deploy uses SSH secrets, never GITHUB_TOKEN
 
 concurrency:
   group: deploy-production
@@ -38,11 +40,14 @@ jobs:
     # Manual 'Run workflow' (workflow_dispatch) always works regardless.
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_ENABLED == 'true') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read # checkout the verified SHA for the migration diff
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Detect DB-affecting changes
         id: dbchanges
@@ -54,8 +59,25 @@ jobs:
             echo "migrate=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Validate deploy inputs (fail closed on unexpected shapes)
+        env:
+          MIGRATE_IN: ${{ steps.dbchanges.outputs.migrate }}
+          SHA_IN: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          case "$MIGRATE_IN" in true|false) : ;; *) echo "bad migrate flag"; exit 1;; esac
+          case "$SHA_IN" in *[!0-9a-f]*|"") echo "bad sha"; exit 1;; esac
+          [ "${#SHA_IN}" -eq 40 ] || { echo "bad sha length"; exit 1; }
+          echo "inputs valid: migrate=$MIGRATE_IN sha=${SHA_IN:0:12}"
+
       - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.2.0
+        # Values validated to a closed alphabet (true|false, 40-hex SHA) by
+        # the previous step; passed as data via envs (no template expansion
+        # inside the remote script at all — S14).
+        env:
+          MIGRATE: ${{ steps.dbchanges.outputs.migrate }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_SSH_USER }}
@@ -63,8 +85,6 @@ jobs:
           envs: MIGRATE,DEPLOY_SHA
           script: |
             set -euo pipefail
-            export MIGRATE="${{ steps.dbchanges.outputs.migrate }}"
-            export DEPLOY_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
             cd /opt/school-erp
             echo "PREV_SHA=$(git rev-parse HEAD) (rollback: git reset --hard <this> && rebuild)"
             git fetch --all --prune

@@ -16,10 +16,12 @@ from app.utils.cloudinary import (
     ALLOWED_RESOURCE_EXTENSIONS,
     MAX_DOC_BYTES,
     destroy_asset,
+    read_bounded_upload,
     signed_download_url,
     upload_private,
     validate_upload,
 )
+from app.utils.validators import clean_external_url
 
 router = APIRouter()
 
@@ -121,15 +123,18 @@ async def create_resource(
     file_type = None
     storage_key = None
     if file is not None and file.filename:
-        content = await file.read()
-        safe_name, ext = validate_upload(
+        content = await read_bounded_upload(file, MAX_FILE_BYTES)
+        safe_name, ext, content = validate_upload(
             file.filename, content, allowed_exts=ALLOWED_EXTENSIONS, max_bytes=MAX_FILE_BYTES
         )
         storage_key, file_url = upload_private(content, folder=f"school_erp/{school_id}/resources")
         file_name = safe_name
         file_type = ext.lstrip(".")
 
-    ext_url = (external_url or "").strip() or None
+    try:
+        ext_url = clean_external_url(external_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not file_url and not ext_url:
         raise HTTPException(status_code=400, detail="Provide a file or an external URL.")
 

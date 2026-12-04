@@ -1,0 +1,12 @@
+# Gitleaks config (S14): the CI secret-scan gate runs `gitleaks-action`
+# against every push/PR. Findings below are reviewed false positives —
+# each entry names the evidence; do not extend without the same rigor.
+title = "ERPCore gitleaks config"
+
+[allowlist]
+description = "Reviewed false positives (see SECURITY_FINDINGS.md M2-SCAN-02)."
+paths = [
+  # PROJECT_STATE.md documents the HS256 alg-confusion test in prose
+  # ("HS256-forged → 401"); it is not a credential.
+  '''PROJECT_STATE\.md''',
+]

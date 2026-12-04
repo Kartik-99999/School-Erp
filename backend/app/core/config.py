@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = secrets.token_urlsafe(48)
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # short-lived; clients refresh via /auth/refresh
     REFRESH_TOKEN_EXPIRE_DAYS: int = 8
+    REFRESH_FAMILY_EXPIRE_DAYS: int = 30
 
     # Comma-separated list of allowed browser origins for CORS.
     BACKEND_CORS_ORIGINS: Union[str, List[str]] = "http://localhost:3001,http://127.0.0.1:3001"
@@ -126,14 +127,27 @@ class Settings(BaseSettings):
     # Password policy (enforced identically on signup, self-service change,
     # admin reset, and reset-confirm). 72 = bcrypt's byte limit.
     PASSWORD_MIN_LENGTH: int = 8
-    PASSWORD_MAX_LENGTH: int = 72
+    # 128 chars under Argon2id (S04): the old 72-byte cap was bcrypt's
+    # truncation limit, not a policy choice. Clients enforce no password
+    # maxLength, so this is wire-compatible.
+    PASSWORD_MAX_LENGTH: int = 128
 
     # Require confirmed TOTP for School Admin / Super Admin logins. When no TOTP
     # is enrolled, login returns requires_2fa_setup + an MFA token the client
-    # exchanges at /auth/2fa/setup (self-enrollment). OFF by default until the
-    # portals ship the enrollment UX (see docs/AUTHORIZATION.md); enable in
-    # production once they do.
-    REQUIRE_ADMIN_MFA: bool = False
+    # exchanges at /auth/2fa/setup (self-enrollment). Explicit override; when
+    # unset, admins MUST enroll in production and MAY skip elsewhere (S07).
+    # The enrollment UX exists on both portals and the transition + lockout
+    # runbook is documented in docs/MFA_ENROLLMENT.md — see it before
+    # disabling this in production.
+    REQUIRE_ADMIN_MFA: bool | None = None
+
+    @property
+    def require_admin_mfa(self) -> bool:
+        """Effective privileged-MFA requirement: explicit setting wins,
+        otherwise production requires it (dev/test stay frictionless)."""
+        if self.REQUIRE_ADMIN_MFA is not None:
+            return self.REQUIRE_ADMIN_MFA
+        return self.require_rls
 
     @property
     def jwt_private_key(self) -> str:
@@ -184,6 +198,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "JWT_ALGORITHM must be RS256 in production — the HS256 fallback "
                 "(symmetric SECRET_KEY) is dev-only."
+            )
+        if self.require_rls and not (self.REDIS_URL or "").strip():
+            raise ValueError(
+                "REDIS_URL is required in production — without shared rate-limit "
+                "storage, each gunicorn worker/container counts independently "
+                "and per-IP limits silently multiply. Configure Redis."
             )
         return self
 

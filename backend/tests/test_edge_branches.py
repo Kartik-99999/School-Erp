@@ -455,40 +455,117 @@ async def test_rls_verify_mocked(monkeypatch):
         return eng
 
     role_ok = [{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}]
+    tio = ["tenant_isolation"]
     plans_ok = ["plan_admin_write", "plan_read"]
-    ok = scripted([role_ok, [0], [], [], plans_ok, [6]])
-    await rls_verify.verify_rls_enforced(ok)  # must not raise
-    bad_role = scripted(
-        [[{"rolname": "postgres", "rolsuper": True, "rolbypassrls": False}], [0], [], [6]]
-    )
+    strict = rls_verify._STRICT_QUAL
+    school = rls_verify._SCHOOL_QUAL
+    bypass = rls_verify._BYPASS_ONLY
+    tok = lambda t: rls_verify._TOKEN_QUAL_TEMPLATE.format(table=t)  # noqa: E731
+    sem_ok = [
+        ("schools", "tenant_isolation", "ALL", school, school),
+        ("refresh_tokens", "tenant_isolation", "ALL", tok("refresh_tokens"), tok("refresh_tokens")),
+        (
+            "password_reset_tokens",
+            "tenant_isolation",
+            "ALL",
+            tok("password_reset_tokens"),
+            tok("password_reset_tokens"),
+        ),
+        (
+            "two_factor_secrets",
+            "tenant_isolation",
+            "ALL",
+            tok("two_factor_secrets"),
+            tok("two_factor_secrets"),
+        ),
+        (
+            "two_factor_recovery_codes",
+            "tenant_isolation",
+            "ALL",
+            tok("two_factor_recovery_codes"),
+            tok("two_factor_recovery_codes"),
+        ),
+        ("subscription_plans", "plan_admin_write", "ALL", bypass, bypass),
+        ("subscription_plans", "plan_read", "SELECT", "true", ""),
+    ]
+    fns_ok = [
+        (n, True, "search_path=public, pg_temp", "postgres", "{app_user=X/postgres}")
+        for n in (
+            "app_auth_lookup",
+            "app_refresh_lookup",
+            "app_reset_lookup",
+            "app_user_context",
+            "app_email_taken",
+            "app_school_public",
+        )
+    ]
+
+    def healthy(*overrides):
+        # Query order in verify_rls_enforced: version, role, owned, missing,
+        # extra, weak-rows, stray, 6 policy sets (sorted: password_reset,
+        # refresh, schools, plans, recovery, secrets), semantics, probe
+        # (reset, set, 3 counts, reset, reset), relacl, owner, fns. The probe
+        # reuses the same scripted connection (one side_effect list).
+        seq = [
+            ["150018"],
+            role_ok,
+            [0],
+            [],
+            [],
+            [("students", strict, strict)],
+            [],
+            tio,
+            tio,
+            tio,
+            plans_ok,
+            tio,
+            tio,
+            sem_ok,
+            [],
+            [None],
+            [0],
+            [0],
+            [0],
+            [],
+            [],
+            ["{postgres=arwdDxt/postgres,app_user=ar/postgres}"],
+            ["postgres"],
+            fns_ok,
+        ]
+        for idx, val in overrides:
+            seq[idx] = val
+        return scripted(seq)
+
+    await rls_verify.verify_rls_enforced(healthy())  # must not raise
+    with _pt.raises(RuntimeError, match="PostgreSQL 15"):
+        await rls_verify.verify_rls_enforced(healthy((0, ["140012"])))
+    bad_role = healthy((1, [{"rolname": "postgres", "rolsuper": True, "rolbypassrls": False}]))
     with _pt.raises(RuntimeError, match="superuser"):
         await rls_verify.verify_rls_enforced(bad_role)
-    owned = scripted(
-        [[{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}], [3], [], [6]]
-    )
     with _pt.raises(RuntimeError, match="owns 3"):
-        await rls_verify.verify_rls_enforced(owned)
-    missing = scripted(
-        [
-            [{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}],
-            [0],
-            ["secrets"],
-            [6],
-        ]
-    )
+        await rls_verify.verify_rls_enforced(healthy((2, [3])))
     with _pt.raises(RuntimeError, match="secrets"):
-        await rls_verify.verify_rls_enforced(missing)
-    nofns = scripted([role_ok, [0], [], [], plans_ok, [0]])
-    with _pt.raises(RuntimeError, match="pre-auth"):
-        await rls_verify.verify_rls_enforced(nofns)
-    # L7: an extra permissive policy on a tenant table fails closed.
-    extra = scripted([role_ok, [0], [], [("students", "wide_open")], plans_ok, [6]])
+        await rls_verify.verify_rls_enforced(healthy((3, ["secrets"])))
     with _pt.raises(RuntimeError, match="wide_open"):
-        await rls_verify.verify_rls_enforced(extra)
-    # L7: drifted subscription_plans policy set fails closed.
-    drifted = scripted([role_ok, [0], [], [], ["plan_read", "oops"], [6]])
-    with _pt.raises(RuntimeError, match="drifted"):
-        await rls_verify.verify_rls_enforced(drifted)
+        await rls_verify.verify_rls_enforced(healthy((4, [("students", "wide_open")])))
+    with _pt.raises(RuntimeError, match="canonical strict form"):
+        await rls_verify.verify_rls_enforced(healthy((5, [("students", "true", "true")])))
+    with _pt.raises(RuntimeError, match="canary_noschool"):
+        await rls_verify.verify_rls_enforced(healthy((6, ["canary_noschool"])))
+    with _pt.raises(RuntimeError, match="expected"):
+        await rls_verify.verify_rls_enforced(healthy((10, ["plan_read", "oops"])))
+    with _pt.raises(RuntimeError, match="visible to unmatched tenant"):
+        await rls_verify.verify_rls_enforced(healthy((17, [2])))
+    with _pt.raises(RuntimeError, match="append-only violated"):
+        await rls_verify.verify_rls_enforced(
+            healthy((21, ["{postgres=arwdDxt/postgres,app_user=arwd/postgres}"]))
+        )
+    with _pt.raises(RuntimeError, match="pre-auth"):
+        await rls_verify.verify_rls_enforced(healthy((23, [])))
+    with _pt.raises(RuntimeError, match="PUBLIC can EXECUTE"):
+        names = [r[0] for r in fns_ok]
+        bad_acl = [(n, True, "search_path=public, pg_temp", "postgres", "") for n in names]
+        await rls_verify.verify_rls_enforced(healthy((23, bad_acl)))
     # Script entrypoint reports both outcomes.
     monkeypatch.setattr(
         rls_verify, "verify_app_connection", AsyncMock(side_effect=RuntimeError("bad"))
@@ -567,7 +644,11 @@ async def test_admin_cannot_reset_peer_admin_password(edge, ac, owner_session):
         r = await ac.post(
             f"{API}/auth/reset-password",
             headers=h,
-            json={"user_id": str(peer), "new_password": "N3w!PeerPass"},
+            json={
+                "user_id": str(peer),
+                "new_password": "N3w!PeerPass",
+                "current_password": "Edge!Pass1",
+            },
         )
         assert r.status_code == 403, r.text
         # Peer can still log in with the OLD password (untouched).
@@ -580,9 +661,24 @@ async def test_admin_cannot_reset_peer_admin_password(edge, ac, owner_session):
         r = await ac.post(
             f"{API}/auth/reset-password",
             headers=h,
-            json={"user_id": str(stu), "new_password": "N3w!StuPass"},
+            json={
+                "user_id": str(stu),
+                "new_password": "N3w!StuPass",
+                "current_password": "Edge!Pass1",
+            },
         )
         assert r.status_code == 200, r.text
+        # S07: wrong requester password blocks the reset (step-up re-auth).
+        r = await ac.post(
+            f"{API}/auth/reset-password",
+            headers=h,
+            json={
+                "user_id": str(stu),
+                "new_password": "N3w!StuPass2",
+                "current_password": "Wrong!Pass1",
+            },
+        )
+        assert r.status_code == 400, r.text
     finally:
         await s.execute(
             text("DELETE FROM refresh_tokens WHERE user_id IN (:a, :b)"),

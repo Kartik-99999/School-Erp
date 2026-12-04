@@ -15,6 +15,8 @@ from app.schemas.super_admin import SchoolResponse, SchoolSettingsUpdate
 from app.utils.cloudinary import (
     ALLOWED_IMAGE_EXTENSIONS,
     MAX_IMAGE_BYTES,
+    destroy_public_asset,
+    read_bounded_upload,
     upload_file,
     validate_upload,
 )
@@ -78,7 +80,10 @@ async def update_my_school_settings(
     return APIResponse(success=True, data=school, message="Settings updated successfully")
 
 
-LOGO_EXTS = ALLOWED_IMAGE_EXTENSIONS
+# Raster only: SVG is XML and can carry scripts — the login page renders the
+# logo in <img> (no execution), but a directly-opened SVG URL would run them
+# in a trusted origin (S01-M7).
+LOGO_EXTS = ALLOWED_IMAGE_EXTENSIONS - {".svg"}
 LOGO_MAX_BYTES = MAX_IMAGE_BYTES
 
 
@@ -101,8 +106,10 @@ async def upload_school_logo(
     tags, where SVG cannot execute scripts."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided.")
-    content = await file.read()
-    validate_upload(file.filename, content, allowed_exts=LOGO_EXTS, max_bytes=LOGO_MAX_BYTES)
+    content = await read_bounded_upload(file, LOGO_MAX_BYTES)
+    _, _, content = validate_upload(
+        file.filename, content, allowed_exts=LOGO_EXTS, max_bytes=LOGO_MAX_BYTES
+    )
 
     school = (
         (await db.execute(select(School).filter(School.id == UUID(school_id)))).scalars().first()
@@ -110,6 +117,7 @@ async def upload_school_logo(
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
+    old_logo_url = school.logo_url
     school.logo_url = upload_file(content, folder=f"school_erp/{school_id}/branding")
     db.add(school)
     await record_audit(
@@ -125,6 +133,8 @@ async def upload_school_logo(
     )
     await db.commit()
     await db.refresh(school)
+    if old_logo_url and old_logo_url != school.logo_url:
+        destroy_public_asset(old_logo_url)  # best-effort; replaced either way
     return APIResponse(success=True, data=school, message="Logo updated.")
 
 
@@ -233,7 +243,10 @@ async def update_payment_gateway(
 
 
 # Validated, normalizing fee-option field types (raise ValueError -> HTTP 422 on bad input).
-ExternalUrl = Annotated[Optional[str], BeforeValidator(clean_external_url)]
+ExternalUrl = Annotated[
+    Optional[str],
+    BeforeValidator(lambda v: clean_external_url(v, what="payment URL")),
+]
 BankAccount = Annotated[Optional[str], BeforeValidator(clean_bank_account)]
 IfscCode = Annotated[Optional[str], BeforeValidator(clean_ifsc)]
 

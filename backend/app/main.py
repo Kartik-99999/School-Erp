@@ -1,12 +1,14 @@
 import asyncio
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -58,13 +60,43 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
 
+# Hard ceiling for any request body. Starlette buffers the full multipart body
+# before endpoints run, so per-endpoint checks alone can't stop a multi-GB
+# upload from exhausting disk/time — reject declared giants here (S01-H3).
+# Must exceed the largest legitimate upload (15 MB docs + multipart overhead).
+MAX_REQUEST_BYTES = 20 * 1024 * 1024
+
+
+class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+    """Reject requests declaring a body over MAX_REQUEST_BYTES with 413
+    before any parsing. Bodies without Content-Length (chunked) still hit
+    the per-endpoint bounded reads."""
+
+    async def dispatch(self, request: Request, call_next):
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_REQUEST_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large."})
+        return await call_next(request)
+
+
+app.add_middleware(RequestSizeLimitMiddleware)
+
+
 class RequestIDMiddleware(BaseHTTPMiddleware):
     """Stamp every request with a correlation id (honor an incoming
     X-Request-ID, else mint one), expose it to audit writes via a contextvar,
     and echo it back on the response for log correlation."""
 
     async def dispatch(self, request: Request, call_next):
-        rid = (request.headers.get("x-request-id") or "").strip()[:64] or uuid.uuid4().hex
+        # Sanitize client-supplied IDs: audit rows and logs join on this value,
+        # so control characters/whitespace could forge or fracture incident
+        # timelines (S01-M8). Anything outside the safe set collapses away;
+        # an empty result mints a fresh id.
+        raw = (request.headers.get("x-request-id") or "").strip()[:64]
+        rid = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-") or uuid.uuid4().hex
         token = request_id_var.set(rid)
         try:
             response = await call_next(request)

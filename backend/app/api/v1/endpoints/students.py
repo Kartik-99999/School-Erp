@@ -1,12 +1,24 @@
+import hashlib
 import io
+import json
 import logging
 from datetime import datetime
 from typing import Any, List, Optional
 from uuid import UUID
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import asc, desc, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -35,13 +47,18 @@ from app.services.students import (
     promote_many,
 )
 from app.utils.cloudinary import (
+    MAX_CSV_BYTES,
+    MAX_DOC_BYTES,
     destroy_asset,
+    read_bounded_upload,
+    require_moderation_clear,
     signed_download_url,
     upload_private,
     validate_upload,
 )
 from app.utils.masking import drop_masked_pii
 from app.utils.pdf import generate_pdf
+from app.utils.validators import clean_external_url
 
 router = APIRouter()
 
@@ -57,8 +74,8 @@ async def read_students(
     section_id: Optional[UUID] = None,
     academic_year_id: Optional[UUID] = None,
     status: Optional[str] = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
 ) -> Any:
     query = select(Student).filter(Student.school_id == UUID(school_id))
 
@@ -102,8 +119,8 @@ async def read_students_paged(
     status: Optional[str] = None,
     sort_by: str = "name",
     sort_dir: str = "asc",
-    skip: int = 0,
-    limit: int = 25,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=200),
 ) -> Any:
     """Server-side paginated/searchable/sortable student list. Returns the page
     plus the total count so the client can render pagination without fetching all
@@ -361,15 +378,53 @@ async def promote_students(
 async def bulk_import_students(
     request: Request,
     file: UploadFile = File(...),
+    background: bool = False,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
-    content = await file.read()
+    content = await read_bounded_upload(file, MAX_CSV_BYTES)
     try:
         df = pd.read_csv(io.BytesIO(content))
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid CSV format")
+
+    if background:
+        # Large files escape request timeouts: rows ride the durable queue
+        # (NaN-safe JSON records) and the client polls GET /jobs/{id}.
+        from app.worker.jobs import CSV_ASYNC_PAYLOAD_MAX_BYTES, MAX_CSV_ASYNC_ROWS
+        from app.worker.queue import enqueue
+
+        if len(df) > MAX_CSV_ASYNC_ROWS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"CSV exceeds {MAX_CSV_ASYNC_ROWS} rows; split the file.",
+            )
+        records = json.loads(df.to_json(orient="records", date_format="iso"))
+        job_id, _ = await enqueue(
+            db,
+            school_id=UUID(school_id),
+            kind="csv_import",
+            payload={"target": "students", "rows": records, "filename": file.filename},
+            idempotency_key=f"csv:{school_id}:{file.filename}:{len(df)}:{hashlib.sha256(content).hexdigest()[:16]}",
+            payload_max_bytes=CSV_ASYNC_PAYLOAD_MAX_BYTES,
+        )
+        await record_audit(
+            db,
+            action="student.import_queued",
+            school_id=UUID(school_id),
+            actor_user_id=UUID(token_data.user_id),
+            actor_role=token_data.role,
+            entity_type="BackgroundJob",
+            entity_id=job_id,
+            summary=f"Async CSV import queued ({len(df)} rows)",
+            ip_address=request.client.host if request.client else None,
+        )
+        await db.commit()
+        return JSONResponse(
+            status_code=202,
+            content={"success": True, "data": {"job_id": str(job_id)}, "message": "Import queued"},
+        )
 
     success_count, errors = await import_csv_rows(db, school_id, df)
 
@@ -514,11 +569,14 @@ async def add_student_document(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    url = (document_url or "").strip() or None
+    try:
+        url = clean_external_url(document_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     storage_key = None
     if file is not None and file.filename:
-        content = await file.read()
-        validate_upload(file.filename, content)
+        content = await read_bounded_upload(file, MAX_DOC_BYTES)
+        _, _, content = validate_upload(file.filename, content)
         storage_key, url = upload_private(content, folder=f"school_{school_id}/students")
     if not url:
         raise HTTPException(status_code=400, detail="Provide a file or a document URL.")
@@ -625,6 +683,7 @@ async def download_student_document(
     )
     await db.commit()
     if doc.storage_key:
+        await require_moderation_clear(doc.storage_key)
         return APIResponse(
             success=True,
             data={"download_url": signed_download_url(doc.storage_key), "expires_in": 300},

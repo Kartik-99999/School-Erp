@@ -7,6 +7,10 @@ import { test, expect } from "@playwright/test";
 test("signup -> subdomain login -> register student (toast feedback)", async ({
   page,
 }) => {
+  // Four page loads with cold dev-compiles on shared CI runners take ~30s+
+  // (passed/failed across runs at the 30s default); budget 120s. Per-step
+  // expects keep their own tight timeouts, so a real hang still fails fast.
+  test.setTimeout(120_000);
   const tag = `e2e${Date.now().toString(36)}`;
   const email = `admin-${tag}@example.com`;
   const password = "E2e!Passw0rd";
@@ -31,15 +35,19 @@ test("signup -> subdomain login -> register student (toast feedback)", async ({
   const portal = `http://${tag}.localhost:3001`;
 
   // 3. Create the active academic year the student form requires.
+  // Unique name: signup seeds a same-cycle year (e.g. 2026-2027), so a
+  // hardcoded name matches two rows and the assertion flaps on refresh
+  // timing (strict-mode violation).
+  const yearName = `E2E ${tag}`;
   await page.goto(`${portal}/admin/setup/academic-years`);
   await page.getByRole("button", { name: /add academic year/i }).click();
-  await page.getByPlaceholder("e.g. 2026-2027").fill("2026-2027");
+  await page.getByPlaceholder("e.g. 2026-2027").fill(yearName);
   const dates = page.locator('input[type="date"]');
   await dates.nth(0).fill("2026-04-01");
   await dates.nth(1).fill("2027-03-31");
   await page.getByText("Set as Active Session").click();
   await page.getByRole("button", { name: /save session/i }).click();
-  await expect(page.getByText("2026-2027")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(yearName)).toBeVisible({ timeout: 15000 });
 
   // 4. Create a class + section.
   await page.goto(`${portal}/admin/setup/classes`);

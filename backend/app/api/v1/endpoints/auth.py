@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -19,7 +20,8 @@ from app.core.metrics import inc as metrics_inc
 from app.core.security import (
     aget_password_hash,
     averify_password,
-    validate_password_policy,
+    needs_update,
+    validate_password_acceptable,
 )
 from app.crud.crud_audit import record_audit
 from app.db import preauth
@@ -39,17 +41,25 @@ REUSE_GRACE_SECONDS = 30
 # password against it when the identifier is unknown, so unknown-user and
 # wrong-password responses cost the same ~100ms bcrypt — no timing oracle for
 # account enumeration.
-_DUMMY_HASH = "$2b$12$BU35es2PLIkCcoKkHzt3r.CRniGtaHI9BPwc3rpQL2.oDC5/o9Vta"
+# Dummy hash for unknown users (G04): Argon2id with the EXACT production
+# policy parameters (t=3, m=64MiB, p=4), hashing a random unknowable
+# password — it performs identical work to a real verification and can
+# never match. MUST track security._ph: if policy params change,
+# regenerate this (a params mismatch re-opens the timing oracle, and the
+# G04 timing test pins comparability). Legacy bcrypt accounts verify in
+# bcrypt-time regardless — an accepted, shrinking residual (transparent
+# upgrade converts them on every successful login).
+_DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$j7rmN1ofMbXaO06RL0BLlQ$8tzD9PMtreR7iEDmAYCS9isAFkkV8RIUjK4Bf3XA4zk"
 
 
 def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _check_password_policy(password: Optional[str]) -> str:
-    """Central policy as an HTTP 400 (see app.core.security)."""
+async def _check_password_policy(password: Optional[str]) -> str:
+    """Central policy + breach screening as an HTTP 400 (see app.core.security)."""
     try:
-        return validate_password_policy(password)
+        return await validate_password_acceptable(password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -79,8 +89,10 @@ async def _bump_token_version_for_id(db: AsyncSession, user_id) -> None:
         db.add(user)
 
 
-async def _new_refresh_token(db: AsyncSession, user_id) -> str:
-    """Issue a refresh token: return the raw token, persist only its sha256 hash."""
+async def _new_refresh_token(db: AsyncSession, user_id, family_expires_at=None) -> str:
+    """Issue a refresh token: return the raw token, persist only its sha256 hash.
+    New logins start a family capped at REFRESH_FAMILY_EXPIRE_DAYS; rotations
+    inherit the presenting token's cap so sessions can't slide forever (S01-F6)."""
     raw = secrets.token_urlsafe(48)
     db.add(
         RefreshToken(
@@ -88,6 +100,8 @@ async def _new_refresh_token(db: AsyncSession, user_id) -> str:
             token_hash=_hash_token(raw),
             expires_at=datetime.now(timezone.utc)
             + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            family_expires_at=family_expires_at
+            or (datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_FAMILY_EXPIRE_DAYS)),
         )
     )
     await db.commit()
@@ -171,6 +185,7 @@ async def _issue_login_tokens(db: AsyncSession, user, request: Request, role_nam
 class PasswordResetRequest(BaseModel):
     user_id: UUID
     new_password: str
+    current_password: str  # requester's own password (S07 step-up re-auth)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -204,7 +219,16 @@ async def reset_password(
     # Verify the requester is an Admin or Super Admin
     if token_data.role not in ["School Admin", "Super Admin"]:
         raise HTTPException(status_code=403, detail="Not authorized to reset passwords")
-    _check_password_policy(req.new_password)
+    # Step-up re-auth (S07): resetting a password is an account-takeover
+    # primitive — a hijacked admin session alone must not wield it.
+    requester = (
+        (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
+        .scalars()
+        .first()
+    )
+    if not requester or not await averify_password(req.current_password, requester.hashed_password):
+        raise HTTPException(status_code=400, detail="Incorrect password.")
+    await _check_password_policy(req.new_password)
 
     user_query = select(User).filter(User.id == req.user_id)
     if token_data.role == "School Admin":
@@ -274,7 +298,7 @@ async def change_password(
     enforce the central policy, then store the new bcrypt hash. All other
     sessions are revoked (the caller's own access token dies at next use too —
     the client must re-login)."""
-    _check_password_policy(req.new_password)
+    await _check_password_policy(req.new_password)
     user = (
         (await db.execute(select(User).filter(User.id == UUID(token_data.user_id))))
         .scalars()
@@ -320,7 +344,12 @@ async def login_access_token(
     # fail-closed RLS), and no verified context exists yet on the login path.
     ident = await preauth.auth_lookup(db, form_data.username)
     candidate = ident["hashed_password"] if ident else _DUMMY_HASH
-    if not ident or not await averify_password(form_data.password, candidate):
+    # G04: NO short-circuit — unknown users pay the full dummy-verify cost.
+    # `if not ident or not await averify(...)` would skip hashing for
+    # unknown accounts (~2ms vs ~100ms), a remotely measurable enumeration
+    # oracle. Both paths below perform one policy-params Argon2id verify.
+    password_ok = await averify_password(form_data.password, candidate)
+    if not ident or not password_ok:
         metrics_inc("auth_login_failure")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -358,6 +387,19 @@ async def login_access_token(
                 detail="Incorrect email or password",
             )
 
+    # Transparent hash upgrade (S04): the password is verified, so a legacy
+    # bcrypt hash is re-hashed to Argon2id with the FULL password now — ahead
+    # of the MFA gates, so TOTP-enrolled accounts migrate too (the upgrade
+    # grants nothing; tokens still require the second factor). Nothing else
+    # is staged yet, so this commit carries only the hash. Concurrent logins
+    # racing here both write valid hashes of the same password (last wins).
+    if needs_update(candidate):
+        await db.execute(
+            text("UPDATE users SET hashed_password = :h WHERE id = :i"),
+            {"h": await aget_password_hash(form_data.password), "i": ident["user_id"]},
+        )
+        await db.commit()
+
     # 2FA gate: if the account has confirmed TOTP, don't issue tokens yet. Return a
     # short-lived MFA challenge that the client exchanges (with a code) at
     # /auth/2fa/verify. Returning a JSONResponse bypasses the Token response_model.
@@ -367,7 +409,15 @@ async def login_access_token(
             status_code=status.HTTP_200_OK,
             content={
                 "requires_2fa": True,
-                "mfa_token": create_mfa_token(ident["user_id"], ident["school_id"]),
+                # G01: pin the step-1 session generation + role; step-2
+                # rejects on any drift (.get defaults fail closed: a missing
+                # tv can never equal the live one).
+                "mfa_token": create_mfa_token(
+                    ident["user_id"],
+                    ident["school_id"],
+                    token_version=ident.get("token_version", 0) or 0,
+                    role=role_name,
+                ),
                 "token_type": "mfa",
             },
         )
@@ -375,7 +425,7 @@ async def login_access_token(
     # the MFA credential doubles as a self-enrollment ticket at /auth/2fa/setup
     # (+ /enable), after which they log in through the normal challenge.
     if (
-        settings.REQUIRE_ADMIN_MFA
+        settings.require_admin_mfa
         and role_name in ("School Admin", "Super Admin")
         and not ident["tfa_enabled"]
     ):
@@ -383,7 +433,13 @@ async def login_access_token(
             status_code=status.HTTP_200_OK,
             content={
                 "requires_2fa_setup": True,
-                "mfa_token": create_mfa_token(ident["user_id"], ident["school_id"]),
+                "mfa_token": create_mfa_token(
+                    ident["user_id"],
+                    ident["school_id"],
+                    for_setup=True,
+                    token_version=ident.get("token_version", 0) or 0,
+                    role=role_name,
+                ),
                 "token_type": "mfa",
             },
         )
@@ -470,9 +526,13 @@ async def refresh_access_token(
     )
     if not token_row or token_row.revoked_at is not None:
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    if token_row.family_expires_at is not None and now > token_row.family_expires_at:
+        raise HTTPException(status_code=401, detail="Session expired — please log in again.")
     token_row.revoked_at = now
     db.add(token_row)
-    new_refresh = await _new_refresh_token(db, rt["user_id"])
+    new_refresh = await _new_refresh_token(
+        db, rt["user_id"], family_expires_at=token_row.family_expires_at
+    )
 
     subdomain = None
     if rt["school_id"]:
@@ -604,7 +664,7 @@ async def reset_password_confirm(
     db: AsyncSession = Depends(deps.get_db),
 ) -> Any:
     """Public: complete a reset using the token from the email link."""
-    _check_password_policy(req.new_password)
+    await _check_password_policy(req.new_password)
 
     token_hash = _hash_token(req.token.strip())
     info = await preauth.reset_lookup(db, token_hash)
@@ -650,6 +710,20 @@ async def reset_password_confirm(
     # Reset = possible account recovery: kill every existing session.
     _bump_token_version(user)
     reset.used_at = now
+    # Completing a reset ends the whole recovery episode: burn every OTHER
+    # outstanding link for this user, so an older emailed link can't reset
+    # the password again afterwards (S01-AUTH-F3).
+    from sqlalchemy import update
+
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.id != reset.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
     db.add(user)
     db.add(reset)
     await _revoke_user_refresh_tokens(db, user.id)

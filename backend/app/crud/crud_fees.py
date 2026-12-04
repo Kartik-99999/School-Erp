@@ -3,6 +3,7 @@ from typing import Dict
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -77,8 +78,31 @@ async def create_adhoc_due(db, school_id, student_id, amount, label, due_date=No
         status="Pending",
         label=label,
     )
-    db.add(due)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(due)
+            await db.flush()
+    except IntegrityError:
+        # Lost the race with a concurrent identical insert: the partial
+        # unique index (0007) fired. The savepoint rolls back just our
+        # insert (callers' prior writes survive); return the winner's row.
+        existing = (
+            (
+                await db.execute(
+                    select(FeeSchedule).filter(
+                        FeeSchedule.school_id == school_id,
+                        FeeSchedule.student_id == student_id,
+                        FeeSchedule.label == label,
+                        FeeSchedule.status != "Paid",
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if existing is None:  # pragma: no cover - defensive; index implies a row
+            raise
+        return existing
     return due
 
 

@@ -1,16 +1,26 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from app.utils.validators import clean_money, clean_money_float
+
+# Exact-money field for every client-supplied amount (S10): finite Decimal,
+# max 2dp, float-dust tolerant. Imported by sibling schema modules.
+Money = Annotated[Decimal, BeforeValidator(clean_money)]
+
+# Same validation, float storage (for JSON columns, which cannot hold
+# Decimal): always read back through Decimal(str(v)) — see clean_money_float.
+MoneyFloat = Annotated[float, BeforeValidator(clean_money_float)]
 
 
 # Concessions
 class FeeConcessionBase(BaseModel):
     name: str
     type: str  # 'Percentage' or 'Fixed'
-    value: Decimal
+    value: Money
 
 
 class FeeConcessionCreate(FeeConcessionBase):
@@ -43,12 +53,12 @@ class FeeScheduleBase(BaseModel):
     label: Optional[str] = None
     academic_year_id: UUID
     due_date: date
-    base_amount: Decimal
-    concession_amount: Decimal = Decimal("0")
-    net_due_amount: Decimal
-    amount_paid: Decimal = Decimal("0")
+    base_amount: Money
+    concession_amount: Money = Decimal("0")
+    net_due_amount: Money
+    amount_paid: Money = Decimal("0")
     status: str = "Pending"
-    late_fine_applied: Decimal = Decimal("0")
+    late_fine_applied: Money = Decimal("0")
 
 
 class FeeScheduleCreate(FeeScheduleBase):
@@ -73,7 +83,7 @@ class PaymentAllocation(BaseModel):
     # Strictly positive: a zero/negative allocation would print a ₹0 receipt
     # or (worse) un-credit dues via amount_paid arithmetic. The shared
     # pipeline re-checks this server-side (defense in depth).
-    amount: Decimal = Field(gt=0)
+    amount: Money = Field(gt=0)
 
 
 class OfflinePaymentCreate(BaseModel):

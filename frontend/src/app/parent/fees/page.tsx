@@ -42,7 +42,7 @@ export default function ParentFeesPage() {
     try {
       const res = await api.get(`/fees/receipts/${id}/pdf`, { responseType: "blob" });
       const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
-      window.open(url, "_blank");
+      window.open(url, "_blank", "noopener");
     } catch (e) {
       console.error("Failed to open receipt", e);
       toast.error("Couldn't open the receipt. Please try again.");

@@ -325,8 +325,10 @@ async def test_token_tables_scoped_to_owner_tenant(tenants):
             await _set_ctx(c, a)
             await c.execute(
                 text(
-                    "INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES "
-                    "(CAST(:u AS uuid), :h, now() + interval '1 day')"
+                    "INSERT INTO refresh_tokens (user_id, token_hash, expires_at,"
+                    " family_expires_at) VALUES "
+                    "(CAST(:u AS uuid), :h, now() + interval '1 day',"
+                    " now() + interval '30 days')"
                 ),
                 {"u": ua, "h": h},
             )

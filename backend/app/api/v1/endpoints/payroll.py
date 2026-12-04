@@ -1,8 +1,8 @@
 from typing import Any, List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -105,9 +105,33 @@ async def process_payroll(
 async def batch_generate_payslips(
     month: str,
     year: str,
+    background: bool = False,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
 ) -> Any:
+    from app.worker.jobs import _clean_month_year
+    from app.worker.queue import enqueue
+
+    try:
+        month, year = _clean_month_year(month, year)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if background:
+        job_id, _ = await enqueue(
+            db,
+            school_id=UUID(school_id),
+            kind="payslip_batch",
+            payload={"month": month, "year": year},
+            idempotency_key=f"payslip:{school_id}:{year}-{month}",
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "success": True,
+                "data": {"job_id": str(job_id)},
+                "message": "Payslip batch queued",
+            },
+        )
     zip_bytes, filename = await payroll_service.build_payslip_batch(db, school_id, month, year)
     return Response(
         content=zip_bytes,

@@ -33,10 +33,19 @@ describe("validateConfig", () => {
       isDev: false,
     });
     expect(problems).toHaveLength(4);
-    expect(problems.join(" ")).toMatch(/localhost/);
+    expect(problems.join(" ")).toMatch(/https:\/\//);
     expect(problems.join(" ")).toMatch(/fake-role/);
     expect(problems.join(" ")).toMatch(/force-2FA/);
     expect(problems.join(" ")).toMatch(/School code/);
+  });
+
+  it("rejects any non-https API URL in release, allows it in dev", () => {
+    expect(
+      validateConfig({ apiUrl: "http://192.168.1.5:8000/api/v1", schoolCode: "demo", isDev: false })
+    ).toHaveLength(1);
+    expect(
+      validateConfig({ apiUrl: "http://192.168.1.5:8000/api/v1", schoolCode: "demo", isDev: true })
+    ).toEqual([]);
   });
 });
 

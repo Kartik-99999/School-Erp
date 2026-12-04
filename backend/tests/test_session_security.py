@@ -243,17 +243,25 @@ async def test_password_policy_consistent(env, ac):
         headers=h,
         json={"current_password": PW, "new_password": "short7!"},
     )
-    assert r.status_code == 400 and "between 8 and 72" in r.text
+    assert r.status_code == 400 and "between 8 and 128" in r.text
     r = await ac.post(
         f"{API}/auth/change-password",
         headers=h,
         json={"current_password": PW, "new_password": "x" * 73},
     )
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text  # S04: 73 chars valid under Argon2id
+    # Password change killed the old access token (tv bump) — re-login.
+    h = {"Authorization": f"Bearer {(await _login(ac, env['stu'], 'x' * 73))['access_token']}"}
+    r = await ac.post(
+        f"{API}/auth/change-password",
+        headers=h,
+        json={"current_password": "x" * 73, "new_password": "y" * 129},
+    )
+    assert r.status_code == 400 and "between 8 and 128" in r.text
     r = await ac.post(
         f"{API}/auth/reset-password/confirm", json={"token": "x", "new_password": "123"}
     )
-    assert r.status_code == 400 and "between 8 and 72" in r.text
+    assert r.status_code == 400 and "between 8 and 128" in r.text
     r = await ac.post(
         "/api/v1/schools/signup",
         json={
@@ -264,7 +272,7 @@ async def test_password_policy_consistent(env, ac):
             "admin_password": "short7!",
         },
     )
-    assert r.status_code == 400 and "between 8 and 72" in r.text
+    assert r.status_code == 400 and "between 8 and 128" in r.text
 
 
 async def test_mfa_token_cannot_call_apis(env, ac, owner_session):
@@ -286,9 +294,12 @@ async def test_mfa_token_cannot_call_apis(env, ac, owner_session):
     mfa_h = {"Authorization": f"Bearer {r.json()['mfa_token']}"}
     # Purpose enforcement: the MFA credential is not an access token...
     assert (await ac.get(f"{API}/academic-years", headers=mfa_h)).status_code == 401
-    # ...but it IS accepted for enrollment endpoints (same credential, right purpose).
-    assert (await ac.post(f"{API}/auth/2fa/setup", headers=mfa_h)).status_code in (200, 409)
-    assert create_mfa_token("u") is not None  # helper import sanity
+    # ...and a *challenge* token is not a *setup* ticket either (S01-AUTH-F1):
+    # /setup accepts access tokens or setup tickets, never challenge tokens.
+    assert (await ac.post(f"{API}/auth/2fa/setup", headers=mfa_h)).status_code == 401
+    assert (
+        create_mfa_token("u", token_version=0, role="Teacher") is not None
+    )  # helper import sanity
 
 
 async def test_admin_mfa_requirement_and_enrollment(env, ac, owner_session, monkeypatch):
@@ -307,12 +318,13 @@ async def test_admin_mfa_requirement_and_enrollment(env, ac, owner_session, monk
         f"{API}/auth/2fa/enable", headers=ticket, json={"code": twofa.current_code(secret)}
     )
     assert r.status_code == 200, r.text
-    # ...and now logs in through the normal TOTP challenge.
+    # ...and now logs in through the normal TOTP challenge (next-step code:
+    # the enable step is consumed by the S07 replay guard).
     r = await ac.post(f"{API}/auth/login", data={"username": env["adm"], "password": PW})
     assert r.json().get("requires_2fa") is True, r.text
     r = await ac.post(
         f"{API}/auth/2fa/verify",
-        json={"mfa_token": r.json()["mfa_token"], "code": twofa.current_code(secret)},
+        json={"mfa_token": r.json()["mfa_token"], "code": twofa.code_for_step(secret, 1)},
     )
     assert r.status_code == 200 and r.json().get("access_token"), r.text
     # Non-admins are unaffected by the flag.
@@ -321,15 +333,90 @@ async def test_admin_mfa_requirement_and_enrollment(env, ac, owner_session, monk
 
 
 async def test_admin_login_without_mfa_by_default(env, ac):
-    assert settings.REQUIRE_ADMIN_MFA is False  # shipped default (see matrix)
+    assert settings.REQUIRE_ADMIN_MFA is None  # tri-state (S07)
+    assert settings.require_admin_mfa is False  # non-production default
     r = await ac.post(f"{API}/auth/login", data={"username": env["adm"], "password": PW})
     assert r.json().get("access_token"), r.text
+
+
+def test_admin_mfa_required_in_production_unless_overridden(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.delenv("REQUIRE_ADMIN_MFA", raising=False)
+    assert Settings().require_admin_mfa is True
+    monkeypatch.setenv("REQUIRE_ADMIN_MFA", "false")
+    assert Settings().require_admin_mfa is False
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.delenv("REQUIRE_ADMIN_MFA", raising=False)
+    assert Settings().require_admin_mfa is False
+
+
+async def test_logout_idempotent_and_kills_refresh(env, ac):
+    """S17: logout revokes the refresh token; repeats and garbage are still
+    200 (no oracle, no crash); the token no longer refreshes."""
+    body = await _login(ac, env["stu"], PW)
+    rt = body["refresh_token"]
+    assert (await ac.post(f"{API}/auth/logout", json={"refresh_token": rt})).status_code == 200
+    assert (await ac.post(f"{API}/auth/logout", json={"refresh_token": rt})).status_code == 200
+    assert (
+        await ac.post(f"{API}/auth/logout", json={"refresh_token": "garbage-token"})
+    ).status_code == 200
+    assert (await ac.post(f"{API}/auth/refresh", json={"refresh_token": rt})).status_code == 401
+
+
+async def test_refresh_family_cap_set_and_inherited(env, ac, owner_session):
+    """S01-F6: login starts a ~30-day family; rotations inherit the same cap."""
+    body = await _login(ac, env["stu"], PW)
+    cap0 = (
+        await owner_session.execute(
+            text(
+                "SELECT family_expires_at FROM refresh_tokens WHERE revoked_at IS NULL"
+                " AND user_id = (SELECT id FROM users WHERE email = :e)"
+            ),
+            {"e": env["stu"]},
+        )
+    ).scalar()
+    assert cap0 is not None
+    assert cap0 > datetime.now(timezone.utc) + timedelta(days=29)
+    r = await ac.post(f"{API}/auth/refresh", json={"refresh_token": body["refresh_token"]})
+    assert r.status_code == 200, r.text
+    cap1 = (
+        await owner_session.execute(
+            text(
+                "SELECT family_expires_at FROM refresh_tokens WHERE revoked_at IS NULL"
+                " AND user_id = (SELECT id FROM users WHERE email = :e)"
+            ),
+            {"e": env["stu"]},
+        )
+    ).scalar()
+    assert cap1 == cap0  # rotation must not extend the family
+
+
+async def test_refresh_family_expiry_forces_relogin(env, ac, owner_session):
+    """S01-F6: an expired family cap 401s even with a live refresh token."""
+    body = await _login(ac, env["stu"], PW)
+    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    await owner_session.execute(
+        text(
+            "UPDATE refresh_tokens SET family_expires_at = :t"
+            " WHERE revoked_at IS NULL"
+            " AND user_id = (SELECT id FROM users WHERE email = :e)"
+        ),
+        {"t": past, "e": env["stu"]},
+    )
+    await owner_session.commit()
+    r = await ac.post(f"{API}/auth/refresh", json={"refresh_token": body["refresh_token"]})
+    assert r.status_code == 401, r.text
+    assert "log in again" in r.json()["detail"]
 
 
 def test_production_requires_rs256(monkeypatch):
     from app.core.config import Settings
 
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
     monkeypatch.setenv("JWT_ALGORITHM", "HS256")
     try:
         Settings()

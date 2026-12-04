@@ -32,4 +32,7 @@ class RefreshToken(Base):
     token_hash = Column(String(64), nullable=False, unique=True, index=True)  # sha256 of raw token
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
+    # Absolute family cap (S01-F6): set once at login, inherited unchanged
+    # across rotations. Bounds total session lifetime even with rotation.
+    family_expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())

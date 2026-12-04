@@ -139,24 +139,37 @@ async def test_concurrent_claims_are_disjoint(db, school):
     import asyncio
 
     sid = school["school"]
+    ours = set()
     for i in range(4):
-        await enqueue(db, school_id=sid, kind="k", payload={}, idempotency_key=f"c{i}")
+        jid, _ = await enqueue(db, school_id=sid, kind="k", payload={}, idempotency_key=f"c{i}")
+        ours.add(str(jid))
+
+    # The queue is global by design (cross-tenant worker), so older foreign
+    # jobs may be claimed before ours — workers claim until this test's jobs
+    # are all taken, and the assertions below only cover test-owned rows.
+    seen: set = set()
 
     async def one(w):
         eng = create_async_engine(settings.async_database_uri)
         S = async_sessionmaker(bind=eng, class_=AsyncSession, expire_on_commit=False)
+        got = []
         async with S() as s:
-            got = []
-            for _ in range(2):
+            for _ in range(64):
+                if ours.issubset(seen):
+                    break
                 job = await claim(s, w)
                 if job:
                     got.append(str(job["id"]))
+                    seen.add(str(job["id"]))
+                else:
+                    await asyncio.sleep(0.02)
         await eng.dispose()
         return got
 
     a, b = await asyncio.gather(one("w-a"), one("w-b"))
-    assert len(a) == 2 and len(b) == 2 and len(set(a) | set(b)) == 4
-    assert await claim(db, "w-c") is None  # queue drained
+    assert ours.issubset(set(a) | set(b)), "test jobs were not all claimed"
+    assert not (set(a) & set(b)), "same job claimed by two workers"
+    assert len(a) == len(set(a)) and len(b) == len(set(b)), "worker claimed a job twice"
 
 
 async def test_fail_retries_then_terminal(db, school):
@@ -359,7 +372,13 @@ async def test_broadcast_unknown_channel_marks_failed(db, school):
     )
     assert await run_one(db, "w") is True
     row = await get_job(db, jid)
-    assert row["status"] == "done" and row["result"]["status"] == "Failed"
+    # S12: corrupt payloads fail the job terminally (no pointless retries)...
+    assert row["status"] == "failed" and row["attempts"] == 1
+    # ...while still resolving the log (never stuck at Processing).
+    st = (
+        await db.execute(text("SELECT status FROM messages_log WHERE id = :i"), {"i": str(log)})
+    ).scalar()
+    assert st == "Failed"
 
 
 async def test_broadcast_end_to_end_via_worker(db, school, app_client, monkeypatch):

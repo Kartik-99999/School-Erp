@@ -7,8 +7,9 @@ from app.models.base import Base
 
 class AuditLog(Base):
     """Append-only trail of sensitive actions. Rows are never updated/deleted by
-    the app; `content_hash` is a sha256 of the canonical fields so any later edit
-    of a row is detectable."""
+    the app; `content_hash` is an HMAC-SHA256 (``h1$<kid>$<hex>``) over every
+    content column so any later edit of a row fails `verify_content_hash`.
+    Pre-M6 rows carry a legacy unkeyed sha256 (unverifiable, kept readable)."""
 
     __tablename__ = "audit_logs"
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=func.uuid_generate_v4())
@@ -22,7 +23,7 @@ class AuditLog(Base):
     entity_type = Column(String(100))  # e.g. "FeeReceipt"
     entity_id = Column(UUID(as_uuid=True), nullable=True)
     summary = Column(Text)  # human-readable description
-    content_hash = Column(String(64))  # sha256 integrity check
+    content_hash = Column(String(128))  # h1$kid$hex HMAC integrity tag
     ip_address = Column(String(64))
     # Correlation id for the originating HTTP request (X-Request-ID, generated
     # per request when the client doesn't send one). Joins audit rows to logs.

@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import extract, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -429,7 +430,14 @@ async def vote_poll(
             user_id=UUID(user_id),
         )
     )
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Lost a concurrent double-vote race: the unique backstop fired.
+        # Roll back and report the same outcome as the check above (400),
+        # never a 500 — the winner recorded this user's single vote.
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="You have already voted in this poll.")
 
 
 # --- GALLERIES ---

@@ -1,7 +1,7 @@
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
@@ -77,7 +77,18 @@ async def broadcast_message(
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
+    from app.worker.jobs import MAX_FANOUT_RECIPIENTS
+
+    if msg_in.channel not in ("WhatsApp", "Email"):
+        raise HTTPException(status_code=400, detail="Unknown broadcast channel.")
     recipients = await comms_service.gather_broadcast_recipients(db, school_id, msg_in)
+    if not recipients:
+        raise HTTPException(status_code=400, detail="Broadcast has no recipients.")
+    if len(recipients) > MAX_FANOUT_RECIPIENTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Broadcast exceeds {MAX_FANOUT_RECIPIENTS} recipients; narrow the audience.",
+        )
     # Durable queue (G11) instead of fire-and-forget BackgroundTasks: an
     # identical double-submit dedupes to the one already-queued job. The
     # pre-check avoids an orphan log in the common sequential case; the

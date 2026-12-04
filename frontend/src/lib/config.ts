@@ -18,3 +18,15 @@ export function getTenantSubdomain(host: string): string | null {
   }
   return null;
 }
+
+/**
+ * Whether a session may serve a request host (S11). The session cookie is
+ * shared across tenant subdomains (Domain=.base), so the middleware must
+ * bind token to host: platform sessions (no subdomain claim) roam by
+ * design; tenant sessions serve only their own subdomain. Unknown hosts
+ * (previews, bare IPs) match nothing.
+ */
+export function tenantMatchesHost(host: string, tokenSubdomain: string | null | undefined): boolean {
+  if (!tokenSubdomain) return true;
+  return getTenantSubdomain(host) === tokenSubdomain;
+}

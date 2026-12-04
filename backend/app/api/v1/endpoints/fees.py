@@ -35,6 +35,7 @@ from app.schemas.fees import (
     FeeConcessionResponse,
     FeeReceiptResponse,
     FeeScheduleResponse,
+    Money,
     OfflinePaymentCreate,
     PaymentAllocation,
     StudentFeeConcessionCreate,
@@ -429,12 +430,31 @@ async def record_offline_payment(
     except HTTPException:
         raise
     except Exception:
+        # Possibly a lost duplicate-reference race: roll back, then return
+        # the winner when this reference already settled (idempotent retry),
+        # else the generic 400. Never masks other failures as success.
+        await db.rollback()
+        if payment_in.transaction_reference:
+            existing = (
+                (
+                    await db.execute(
+                        select(FeeReceipt).filter(
+                            FeeReceipt.school_id == UUID(school_id),
+                            FeeReceipt.transaction_reference == payment_in.transaction_reference,
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if existing:
+                return APIResponse(success=True, data=existing)
         logger.exception("Recording offline payment failed")
         raise HTTPException(status_code=400, detail="Could not record the payment.")
 
 
 class OnlinePaymentInitiate(BaseModel):
-    amount: Decimal = Field(gt=0)
+    amount: Money = Field(gt=0)
     student_id: UUID
     allocations: List[PaymentAllocation] = Field(min_length=1)
 
@@ -629,6 +649,18 @@ async def verify_online_payment(
         raise HTTPException(
             status_code=400, detail="Payment verification failed (signature mismatch)."
         )
+    # Ownership (mirrors initiate): a student/parent may only verify their own
+    # (or their child's) order — the signature proves the payment is real, not
+    # that the caller may record it.
+    if token_data.role in ("Student", "Parent"):
+        order = await fetch_order(client, payload.razorpay_order_id)
+        try:
+            order_student = UUID((order.get("notes") or {}).get("student_id") or "")
+        except (ValueError, TypeError, AttributeError):
+            order_student = None
+        allowed = await _resolve_payable_student_ids(db, token_data)
+        if order_student is None or order_student not in allowed:
+            raise HTTPException(status_code=403, detail="You can only verify your own payments.")
     # record_online_payment re-verifies captured status via the API (an
     # authorized-but-uncaptured payment must never settle), then records.
     receipt = await record_online_payment(

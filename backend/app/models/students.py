@@ -2,7 +2,7 @@ from sqlalchemy import Boolean, Column, Date, DateTime, ForeignKey, Integer, Str
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
-from app.core.crypto import EncryptedString
+from app.core.crypto import BoundEncryptedString
 from app.models.base import Base
 
 
@@ -18,7 +18,7 @@ class Parent(Base):
     father_religion = Column(String(50))
     father_category = Column(String(50))
     father_nationality = Column(String(50))
-    father_aadhaar = Column(EncryptedString)
+    father_aadhaar = Column(BoundEncryptedString("parents.father_aadhaar"))
     mother_name = Column(String(200))
     mother_phone = Column(String(50))
     mother_email = Column(String(255))
@@ -26,7 +26,7 @@ class Parent(Base):
     mother_religion = Column(String(50))
     mother_category = Column(String(50))
     mother_nationality = Column(String(50))
-    mother_aadhaar = Column(EncryptedString)
+    mother_aadhaar = Column(BoundEncryptedString("parents.mother_aadhaar"))
     guardian_name = Column(String(200))
     guardian_phone = Column(String(50))
     guardian_email = Column(String(255))
@@ -34,7 +34,7 @@ class Parent(Base):
     guardian_religion = Column(String(50))
     guardian_category = Column(String(50))
     guardian_nationality = Column(String(50))
-    guardian_aadhaar = Column(EncryptedString)
+    guardian_aadhaar = Column(BoundEncryptedString("parents.guardian_aadhaar"))
     primary_contact_email = Column(String(255))  # used for the Parent portal login
     address = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.current_timestamp())
@@ -65,9 +65,11 @@ class Student(Base):
     category = Column(String(50))  # General, OBC, SC, ST
     mother_tongue = Column(String(50))
     # Government / academic identifiers (India)
-    apaar_id = Column(EncryptedString)  # Automated Permanent Academic Account Registry
-    aadhaar_no = Column(EncryptedString)  # national ID
-    pen_number = Column(EncryptedString)  # Permanent Education Number
+    apaar_id = Column(
+        BoundEncryptedString("students.apaar_id")
+    )  # Automated Permanent Academic Account Registry
+    aadhaar_no = Column(BoundEncryptedString("students.aadhaar_no"))  # national ID
+    pen_number = Column(BoundEncryptedString("students.pen_number"))  # Permanent Education Number
     photo_url = Column(Text)
     current_class_id = Column(UUID(as_uuid=True))
     current_section_id = Column(UUID(as_uuid=True))

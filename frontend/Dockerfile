@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Frontend (Next.js 14 App Router) — multi-stage standalone build.
+# Frontend (Next.js 15 App Router) — multi-stage standalone build.
 # node:24-alpine is multi-arch (ARM64/x86) and matches CI + local dev (Node 24).
 # Build context = frontend/.  Build:
 #   docker build -f frontend/Dockerfile \
@@ -29,6 +29,11 @@ RUN npm run build
 
 # ---- runner: minimal runtime from the standalone output ----
 FROM node:24-alpine AS runner
+# Upgrade so base-image CVEs with published Alpine fixes land (S15), then drop
+# the npm toolchain (build-only; its bundled tar carries HIGH CVEs and the
+# standalone server never invokes it).
+RUN apk update && apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1

@@ -322,9 +322,18 @@ async def main():
     print("  subscription_plans: SELECT open, writes bypass-only.")
     print(f"  {len(FUNCTIONS)} pre-auth lookup functions installed (app role only).")
     print("  audit_logs: app role revoked UPDATE/DELETE (append-only).")
-    print(f"App role '{APP_ROLE}' ready (NOBYPASSRLS). Now set in backend/.env and restart:")
-    print(f"    APP_DB_USER={APP_ROLE}")
-    print(f"    APP_DB_PASSWORD={APP_PASSWORD}")
+    print(_next_steps_message(APP_ROLE))
+
+
+def _next_steps_message(role: str) -> str:
+    # The password itself is NEVER printed: this script runs in CI/deploy
+    # where stdout lands in logs. The operator already has it (they set
+    # APP_DB_PASSWORD) or must rotate it if it was the insecure default.
+    return (
+        f"App role '{role}' ready (NOBYPASSRLS). Now set in backend/.env and restart:\n"
+        f"    APP_DB_USER={role}\n"
+        "    APP_DB_PASSWORD=<the value you configured>"
+    )
 
 
 if __name__ == "__main__":

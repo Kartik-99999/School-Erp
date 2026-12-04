@@ -1,9 +1,22 @@
+import hashlib
+import json
 import logging
 from datetime import date
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -22,7 +35,16 @@ from app.schemas.staff import (
     StaffDocumentResponse,
     StaffResponse,
 )
-from app.utils.cloudinary import signed_download_url, upload_private, validate_upload
+from app.utils.cloudinary import (
+    MAX_CSV_BYTES,
+    MAX_DOC_BYTES,
+    destroy_asset,
+    read_bounded_upload,
+    require_moderation_clear,
+    signed_download_url,
+    upload_private,
+    validate_upload,
+)
 
 router = APIRouter()
 
@@ -53,7 +75,6 @@ def _directory_view(staff, role: str):
 
 
 import io
-from datetime import datetime
 
 import pandas as pd
 
@@ -66,47 +87,57 @@ from app.schemas.students import BulkImportResult
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
 async def bulk_import_staff(
+    request: Request,
     file: UploadFile = File(...),
+    background: bool = False,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
-    content = await file.read()
+    content = await read_bounded_upload(file, MAX_CSV_BYTES)
     try:
         df = pd.read_csv(io.BytesIO(content))
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid CSV format")
 
-    success_count = 0
-    errors = []
+    if background:
+        from app.worker.jobs import CSV_ASYNC_PAYLOAD_MAX_BYTES, MAX_CSV_ASYNC_ROWS
+        from app.worker.queue import enqueue
 
-    for index, row in df.iterrows():
-        try:
-            staff_in = StaffCreate(
-                first_name=row["first_name"],
-                last_name=row["last_name"],
-                employee_id=str(row.get("employee_id", "")),
-                designation=str(row.get("designation", "")),
-                department=str(row.get("department", "")),
-                dob=(
-                    datetime.strptime(row["dob"], "%Y-%m-%d").date()
-                    if pd.notnull(row.get("dob"))
-                    else None
-                ),
-                gender=str(row.get("gender", "")),
-                phone=str(row.get("phone", "")),
-                email=str(row["email"]),
-                role_name=str(row.get("role_name", "Teacher")),
+        if len(df) > MAX_CSV_ASYNC_ROWS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"CSV exceeds {MAX_CSV_ASYNC_ROWS} rows; split the file.",
             )
-            await crud_staff.create_with_user(db=db, obj_in=staff_in, school_id=school_id)
-            success_count += 1
-        except Exception:
-            logger.exception("Bulk import row %s failed", index + 2)
-            errors.append(
-                {
-                    "row": index + 2,
-                    "error": "Row could not be imported (duplicate or invalid data).",
-                }
-            )
+        records = json.loads(df.to_json(orient="records", date_format="iso"))
+        job_id, _ = await enqueue(
+            db,
+            school_id=UUID(school_id),
+            kind="csv_import",
+            payload={"target": "staff", "rows": records, "filename": file.filename},
+            idempotency_key=f"csv:{school_id}:{file.filename}:{len(df)}:{hashlib.sha256(content).hexdigest()[:16]}",
+            payload_max_bytes=CSV_ASYNC_PAYLOAD_MAX_BYTES,
+        )
+        await record_audit(
+            db,
+            action="staff.import_queued",
+            school_id=UUID(school_id),
+            actor_user_id=UUID(token_data.user_id),
+            actor_role=token_data.role,
+            entity_type="BackgroundJob",
+            entity_id=job_id,
+            summary=f"Async staff CSV import queued ({len(df)} rows)",
+            ip_address=request.client.host if request.client else None,
+        )
+        await db.commit()
+        return JSONResponse(
+            status_code=202,
+            content={"success": True, "data": {"job_id": str(job_id)}, "message": "Import queued"},
+        )
+
+    from app.services.staff import import_staff_rows
+
+    success_count, errors = await import_staff_rows(db, school_id, df)
 
     return APIResponse(
         success=True,
@@ -146,8 +177,8 @@ async def read_staff(
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
     department: Optional[str] = None,
     role: Optional[str] = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
 ) -> Any:
     query = select(crud_staff.model).filter(crud_staff.model.school_id == UUID(school_id))
     if department:
@@ -231,8 +262,8 @@ async def upload_staff_document(
     if not staff:
         raise HTTPException(status_code=404, detail="Staff not found")
 
-    content = await file.read()
-    validate_upload(file.filename, content)
+    content = await read_bounded_upload(file, MAX_DOC_BYTES)
+    _, _, content = validate_upload(file.filename, content)
     storage_key, url = upload_private(content, folder=f"school_{school_id}/staff")
 
     doc_in = StaffDocumentCreate(
@@ -288,11 +319,50 @@ async def download_staff_document(
     )
     await db.commit()
     if doc.storage_key:
+        await require_moderation_clear(doc.storage_key)
         return APIResponse(
             success=True,
             data={"download_url": signed_download_url(doc.storage_key), "expires_in": 300},
         )
     return APIResponse(success=True, data={"download_url": doc.document_url, "expires_in": None})
+
+
+@router.delete(
+    "/{id}/documents/{doc_id}",
+    response_model=APIResponse,
+    dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
+)
+async def delete_staff_document(
+    id: UUID,
+    doc_id: UUID,
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+) -> Any:
+    """Delete a staff document row and its private asset (S09 retention:
+    staff files were previously unremovable)."""
+    from app.models.staff import StaffDocument
+
+    doc = (
+        (
+            await db.execute(
+                select(StaffDocument).filter(
+                    StaffDocument.id == doc_id,
+                    StaffDocument.staff_id == id,
+                    StaffDocument.school_id == UUID(school_id),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    storage_key = doc.storage_key
+    await db.delete(doc)
+    await db.commit()
+    if storage_key:
+        destroy_asset(storage_key)  # best-effort; row is gone either way
+    return APIResponse(success=True, message="Document deleted")
 
 
 @router.post(

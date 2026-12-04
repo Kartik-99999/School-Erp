@@ -61,11 +61,12 @@ def test_destroy_asset_best_effort(monkeypatch):
 
 
 def test_validate_upload_accepts_and_sanitizes():
-    name, ext = cu.validate_upload("../../etc/report.PDF", b"%PDF-1.4 body")
+    name, ext, _ = cu.validate_upload("../../etc/report.PDF", b"%PDF-1.4 body")
     assert ext == ".pdf"
     assert "/" not in name and ".." not in name
-    name, ext = cu.validate_upload("notes.txt", b"plain text here")
+    name, ext, out = cu.validate_upload("notes.txt", b"plain text here")
     assert ext == ".txt"  # text formats: extension-only (no magic)
+    assert out == b"plain text here"  # non-images pass through byte-identical
 
 
 def test_validate_upload_rejects():

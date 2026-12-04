@@ -106,7 +106,11 @@ async def two(owner_session):
             ).scalar()
             par = (
                 await s.execute(
-                    text("INSERT INTO parents (school_id) VALUES (:s) RETURNING id"), {"s": sch}
+                    text(
+                        "INSERT INTO parents (school_id, father_aadhaar) VALUES (:s, :f)"
+                        " RETURNING id"
+                    ),
+                    {"s": sch, "f": "4321-8765-0987"},
                 )
             ).scalar()
             st = Student(
@@ -172,6 +176,7 @@ async def test_export_shape_secrets_and_audit(two, ac, owner_session):
     }
     assert len(data["students"]) == 1
     assert data["students"][0]["aadhaar_no"] == "1234-5678-9012"  # ported decrypted
+    assert data["parents"][0]["father_aadhaar"] == "4321-8765-0987"  # S08: same rule
     assert len(data["users"]) == 2
     # No secrets anywhere in the payload.
     blob = json.dumps(data)

@@ -89,7 +89,12 @@ async def lookup_isbn(isbn: str):
             response = await client.get(
                 f"https://openlibrary.org/api/books?bibkeys=ISBN:{clean_isbn}&jscmd=data&format=json"
             )
-            data = response.json()
+            try:
+                data = response.json()
+            except ValueError:
+                raise HTTPException(status_code=502, detail="Upstream book data malformed.")
+            if not isinstance(data, dict):
+                raise HTTPException(status_code=502, detail="Upstream book data malformed.")
 
             key = f"ISBN:{clean_isbn}"
             if key not in data:
@@ -98,12 +103,16 @@ async def lookup_isbn(isbn: str):
                 )
 
             book_data = data[key]
+            if not isinstance(book_data, dict):
+                raise HTTPException(status_code=502, detail="Upstream book data malformed.")
 
-            # Extract relevant fields
+            # Extract relevant fields (defensive: upstream shapes drift).
             authors = book_data.get("authors", [])
-            author_names = ", ".join([a["name"] for a in authors])
+            author_names = ", ".join([a.get("name", "") for a in authors if isinstance(a, dict)])
             publishers = book_data.get("publishers", [])
-            publisher_names = ", ".join([p["name"] for p in publishers])
+            publisher_names = ", ".join(
+                [p.get("name", "") for p in publishers if isinstance(p, dict)]
+            )
 
             extracted = {
                 "title": book_data.get("title", ""),

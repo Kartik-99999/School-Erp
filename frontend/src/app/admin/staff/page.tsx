@@ -30,6 +30,7 @@ export default function AdminStaffPage() {
   const [uploading, setUploading] = useState(false);
   const [resetTarget, setResetTarget] = useState<any | null>(null);
   const [newPassword, setNewPassword] = useState("");
+  const [ownPassword, setOwnPassword] = useState("");
   const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
@@ -49,16 +50,18 @@ export default function AdminStaffPage() {
 
   const submitReset = async () => {
     if (!resetTarget?.user_id) return toast.error("No user account found for this staff member.");
-    if (!newPassword) return;
+    if (!newPassword || !ownPassword) return;
     setResetting(true);
     try {
       await api.post("/auth/reset-password", {
         user_id: resetTarget.user_id,
         new_password: newPassword,
+        current_password: ownPassword,
       });
       toast.success(`Password for ${resetTarget.first_name} has been reset.`);
       setResetTarget(null);
       setNewPassword("");
+      setOwnPassword("");
     } catch (err) {
       console.error(err);
       toast.error("Failed to reset password.");
@@ -96,7 +99,8 @@ export default function AdminStaffPage() {
     if (!year) return;
     window.open(
       api.defaults.baseURL + `/payroll/payslip/batch/download?month=${month}&year=${year}`,
-      "_blank"
+      "_blank",
+      "noopener"
     );
   };
 
@@ -242,6 +246,7 @@ export default function AdminStaffPage() {
                           onClick={() => {
                             setResetTarget(emp);
                             setNewPassword("");
+                            setOwnPassword("");
                           }}
                         >
                           <KeyRound size={14} /> Reset
@@ -270,7 +275,7 @@ export default function AdminStaffPage() {
             <Button variant="secondary" onClick={() => setResetTarget(null)}>
               Cancel
             </Button>
-            <Button onClick={submitReset} disabled={!newPassword || resetting}>
+            <Button onClick={submitReset} disabled={!newPassword || !ownPassword || resetting}>
               {resetting ? "Resetting..." : "Reset Password"}
             </Button>
           </>
@@ -286,6 +291,16 @@ export default function AdminStaffPage() {
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
           autoFocus
+        />
+        <Label htmlFor="staffownpw" required>
+          Your password (confirms this reset)
+        </Label>
+        <Input
+          id="staffownpw"
+          type="password"
+          placeholder="Enter your own password"
+          value={ownPassword}
+          onChange={(e) => setOwnPassword(e.target.value)}
         />
       </Modal>
     </div>

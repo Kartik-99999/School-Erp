@@ -1,0 +1,21 @@
+# Trivy ignore file (S15, extended F6): the CI container gate fails on
+# fixable findings except those listed here. Each entry is a MISSION-REVIEWED
+# false positive with evidence below — owner sign-off is PENDING (requested
+# in PR #25; do not merge without explicitly accepting or rejecting these).
+# Do not extend without the same rigor. Review-by: 2027-06-04, or sooner on
+# any python base-image minor bump or setuptools major upgrade (either can
+# retire the phantom entries — delete, don't extend, when the evidence lapses).
+
+# CVE-2025-47273 (setuptools <78.1.1): trivy attributes setuptools@70.3.0 to
+# a lower image layer, but ground truth inside the built backend image is
+# setuptools 84.2.1 only (`pip list`, site-packages inspection, and trivy's
+# own --list-all-pkgs agree; no 70.3.0 files exist anywhere). The base image
+# layer's removed copy is a scanner-layer artifact, not installed software.
+CVE-2025-47273
+# CVE-2026-59890 (MEDIUM) + GHSA-xmj3-9gf7-h52w (LOW): same phantom
+# setuptools@70.3.0, new IDs. Re-proven 2026-12-04: merged image fs carries
+# only setuptools 84.2.1 (`pip list` + site-packages + dist-info search);
+# the 70.3.0 record exists solely in the base-image lower layer. New IDs on
+# this phantom each get human review here rather than silent passage.
+CVE-2026-59890
+GHSA-xmj3-9gf7-h52w

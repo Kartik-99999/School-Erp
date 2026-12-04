@@ -44,6 +44,7 @@ from app.schemas.activities import (
 )
 from app.schemas.base import APIResponse
 from app.services.students import authorize_student_access
+from app.utils.cloudinary import MAX_CSV_BYTES, read_bounded_upload
 
 router = APIRouter()
 
@@ -871,7 +872,7 @@ async def bulk_add_house_members(
     if not house:
         raise HTTPException(status_code=404, detail="House not found")
 
-    df = _parse_member_csv(await file.read())
+    df = _parse_member_csv(await read_bounded_upload(file, MAX_CSV_BYTES))
     adms = [str(a).strip() for a in df["admission_number"].dropna().tolist() if str(a).strip()]
     students = await _students_by_admission(db, school_uuid, adms)
     existing = {
@@ -931,7 +932,7 @@ async def bulk_add_club_members(
     if not club:
         raise HTTPException(status_code=404, detail="Club not found")
 
-    df = _parse_member_csv(await file.read())
+    df = _parse_member_csv(await read_bounded_upload(file, MAX_CSV_BYTES))
     adms = [str(r.get("admission_number")).strip() for _, r in df.iterrows()]
     students = await _students_by_admission(db, school_uuid, [a for a in adms if a])
     existing = {
@@ -986,7 +987,7 @@ async def bulk_add_sport_members(
     if not sport:
         raise HTTPException(status_code=404, detail="Sport not found")
 
-    df = _parse_member_csv(await file.read())
+    df = _parse_member_csv(await read_bounded_upload(file, MAX_CSV_BYTES))
     adms = [str(r.get("admission_number")).strip() for _, r in df.iterrows()]
     students = await _students_by_admission(db, school_uuid, [a for a in adms if a])
     existing = {

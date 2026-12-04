@@ -161,12 +161,59 @@ def clean_bank_account(value):
     return digits
 
 
-def clean_external_url(value):
+def clean_money(value):
+    """Coerce client-supplied money to an exact Decimal (S10): finite, at
+    most 2 decimal places. Rejects NaN/Infinity (would 500 at the NUMERIC
+    column) and sub-paise precision (Postgres would silently round it —
+    money must never change shape unobserved).
+
+    JSON numbers arrive as float: values already at ≤2dp pass through, and
+    binary-addition dust (e.g. 0.30000000000000004 from a client-side sum)
+    is absorbed ONLY when it sits within 1e-9 of a 2dp value; anything
+    further out (a genuine thousandth like 10.001) is rejected.
+    """
+    from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+    if isinstance(value, bool):
+        raise ValueError("Invalid monetary amount.")
+    if isinstance(value, float):
+        dec = Decimal(str(value))
+        if not dec.is_finite():
+            raise ValueError("Invalid monetary amount.")
+        if dec.as_tuple().exponent >= -2:
+            return dec
+        snapped = dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if abs(dec - snapped) < Decimal("1e-9"):
+            return snapped
+        raise ValueError("Monetary amounts carry at most 2 decimal places.")
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, AttributeError):
+        raise ValueError("Invalid monetary amount.")
+    if not dec.is_finite():
+        raise ValueError("Invalid monetary amount.")
+    if dec.as_tuple().exponent < -2:
+        raise ValueError("Monetary amounts carry at most 2 decimal places.")
+    return dec
+
+
+def clean_money_float(value):
+    """clean_money for values that live in JSON columns (S10): validated to
+    an exact ≤2dp Decimal, then stored as its float. A float of a 2dp value
+    always recovers exactly via Decimal(str(v)), so JSON storage stays exact
+    as long as every reader converts through str() — never arithmetic."""
+    return float(clean_money(value))
+
+
+def clean_external_url(value, *, what: str = "link"):
+    """Normalize an operator-supplied external URL, rejecting non-http(s)
+    schemes (javascript:/data: phishing) and malformed values. Used everywhere
+    a stored URL is later served back as a download link (S01-M5)."""
     if value is None:
         return None
     s = str(value).strip()
     if not s:
         return None
     if not is_valid_http_url(s):
-        raise ValueError("Invalid payment URL (must be a valid http:// or https:// link).")
+        raise ValueError(f"Invalid {what} (must be a valid http:// or https:// link).")
     return s

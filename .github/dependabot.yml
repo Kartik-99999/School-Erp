@@ -6,12 +6,24 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, frontend]
+    # (S03's @react-three/postprocessing major-ignore was retired in S17:
+    # the hero no longer uses react-three-fiber, both packages uninstalled.)
   - package-ecosystem: npm
     directory: /mobile
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, mobile]
+    ignore:
+      # Expo SDK-bound packages must move as one matrix-checked unit —
+      # single-package SDK jumps (e.g. 56→58) break native builds. SDK
+      # upgrades are deliberate manual efforts, never bot PRs (S03).
+      - dependency-name: "expo"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@expo/*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directory: /backend
     schedule:
