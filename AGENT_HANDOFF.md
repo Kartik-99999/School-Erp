@@ -14,8 +14,8 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `1786185`
-  (`feat(fe): replace blocking confirm() with ConfirmDialog via useConfirm (G12)`)
+- Current branch: `mission/phase3-backend`, HEAD `7c66431`
+  (`feat(fe): error/loading boundaries + staff/me + teacher classes page (G12/G21)`)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -75,13 +75,13 @@ dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGEL
 
 ## 6. Evidence
 
-- Backend: **236 passed, 0 failed** (`/tmp/verify312/bin/python -m pytest
-  backend/tests`, ~97s, local PG15). Frontend: tsc clean, 15/15 vitest,
-  `next build` green (verified locally for the G21 UI changes). Coverage (greenlet-aware): deps 95,
+- Backend: **237 passed, 0 failed** (new `/staff/me` authz test). Frontend:
+  tsc clean, 15/15 vitest, `next build` green; teacher classes page
+  screenshot-verified in Chromium against seeded timetable. Coverage (greenlet-aware): deps 95,
   auth 86, fees 87, twofa 85, jwt 97, crud_fees 94, preauth 90,
   rls_verify 97, razorpay 85.
-- CI: runs `47237627577` (PR) + `47237572163` (push) — **completed/success**
-  on SHA `1786185` (lint, scans, backend 233/233 on PG15 service, frontend
+- CI: `1786185` green (`47237627577` PR + `47237572163` push); `7c66431`
+  pushed — CI runs pending at handoff time (verify green before review) (lint, scans, backend 233/233 on PG15 service, frontend
   tsc/tests/build, mobile checks, Docker builds).
 - H1 regression test proven fails-without/passes-with (stash check).
 - H2 fresh-DB bring-up verified on disposable `erpcore_h2` (dropped after).

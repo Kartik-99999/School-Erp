@@ -8,9 +8,9 @@ completed research or re-verify green gates without cause.
 ## State
 
 Worktree `/Users/kartikbhardwaj/School-Erp-fix`, branch
-`mission/phase3-backend` @ `1786185`, all pushed, CI green (runs 47237627577
-+ 47237572163), suite 236/236 + frontend tsc/tests/build + 1 Playwright e2e
-green, PRs #4–#8 open awaiting OWNER review (you
+`mission/phase3-backend` @ `7c66431`, all pushed (CI pending — confirm green:
+`gh run list --branch mission/phase3-backend`), suite 237/237 + frontend
+tsc/tests/build + e2e green, PRs #4–#8 open awaiting OWNER review (you
 cannot self-approve; never force-push). Goals done: Phase 0, G01–G09,
 G14–G22 except G11/G13 (G10 partial with 2 modules, G12 partial with toasts/
 confirms/e2e, G19 core).
