@@ -3,7 +3,9 @@
   "exceptions": [
     {
       "advisory": "GHSA-mrhx-c7xc-m3w5",
-      "dirs": ["mobile"],
+      "dirs": [
+        "mobile"
+      ],
       "package": "zod",
       "installed": "3.25.76",
       "via": "mobile: expo@56.0.24 > @expo/cli@56.1.27 > zod",
@@ -15,8 +17,9 @@
         "Re-evaluate at the next Expo SDK upgrade (S03 follow-up)",
         "Dev machines only; production bundles unaffected by construction"
       ],
-      "owner": "repo maintainers (granted in mission/security-assurance-v2, S02)",
-      "expires": "2027-06-04"
+      "owner": "PENDING — requires repo owner sign-off (requested in PR #25; documented by mission S02, re-verified S18/F6)",
+      "expires": "2027-06-04",
+      "approval_requested": "PR #25 (merge review)"
     }
   ]
 }
