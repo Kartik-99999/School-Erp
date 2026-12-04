@@ -77,6 +77,7 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S18-FP1 | Trivy backend/.env key | — | High | FALSE POSITIVE | HIGH (private-key) on untracked + gitignored local dev `.env`; key material unique to dev, zero committed PEM blocks, `.env.example` placeholders empty. Gitleaks correctly skips ignored paths (CI scans tracked history) — no scanner blind spot |
 | M2-S18-R1 | Zod GHSA exception | — | High | ACCEPTED RISK (holds) | Re-verified S02 exception: installed versions exact (expo 56.0.24/cli 56.1.27/zod 3.25.76), zero app-code zod imports (Metro cannot bundle it), dev-machine-only input. Expires 2027-06-04, owner on file |
 | M2-S18-C1 | CSP nonce untracked | Low | High | FIXED (S20) | `unsafe-inline` script-src is a documented S11 tradeoff with a comment-only nonce follow-up. Tracked as a governed follow-up in the S20 docs (owner + acceptance), not left as a code comment |
+| M2-S19-E1 | Prod template disabled admin MFA | Medium | High | FIXED | `deploy/.env.example` shipped `REQUIRE_ADMIN_MFA=false`, silently defeating the S07 control for anyone copying defaults (nothing in bring-up needs it off; first logins enroll via setup ticket). Now explicit `true` + runbook comment; `test_deploy_template.py` pins the invariant |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).
