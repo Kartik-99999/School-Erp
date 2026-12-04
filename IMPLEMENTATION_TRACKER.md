@@ -106,3 +106,10 @@ psql -U postgres -c "CREATE DATABASE school_erp_baseline;"
 psql -U postgres -d school_erp_baseline -f db/schema.sql
 cd backend && for s in create_academics_tables ... enable_rls; do ...; done  # pass
 ```
+
+## G13 mobile offline batch (9a92c6c, pushed)
+- `mobile/src/lib/errors.ts`: centralized requestErrorMessage (FastAPI lowercase `detail`), verified by hexdump — display/tooling renders it capitalized, bytes are correct
+- `mobile/src/lib/connectivity.tsx` + `OfflineBanner` + App wiring; `api/client.ts` annotates network failures
+- `__tests__/errors.test.ts`: 5 tests; suite 9/9 green, `tsc --noEmit` clean
+- Note: commit 8c24f05 carried only 1 file (bad pathspec aborted first `git add`); remainder in 9a92c6c
+- CI status on 9a92c6c: pending (Actions backlog observed)
