@@ -29,7 +29,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S01 differential audit: DONE (batches 1–10; 299/299 green).
 - S02 dependency advisories: DONE (backend clean; FE 6→0; mobile 9→3+exception; CI gate live).
 - S03 Dependabot: DONE (10 applied+verified, 3 rejected with ignores, 0 open).
-- S04–S20: NOT STARTED.
+- S04 password hashing: DONE (Argon2id + transparent upgrade; 310/310 green).
+- S05–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
