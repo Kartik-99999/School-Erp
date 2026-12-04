@@ -41,6 +41,23 @@ already has strictly more powerful direct paths (SELECT anything, disable
 re-encrypt through this type, so no API can plant raw ciphertext; raw-SQL
 writers can read directly and gain nothing from a swap. If the model ever
 grows a writer-who-cannot-read, revisit row binding then.
+
+G05 evaluations (accepted residuals, re-review on threat change):
+  * Row/tenant-bound AEAD (AES-GCM with row-id AAD): rejected for now. It
+    needs per-row context the ORM type cannot see (service-layer
+    restructure) plus a format migration of all 13 columns, to stop an
+    attacker class with no realistic member (see above). Revisit with the
+    writer-who-cannot-read model.
+  * Key separation (per-purpose keys for PII vs TOTP vs Razorpay vs bank):
+    rejected for now. All keys would live in the same env/file; a key
+    compromise is total compromise either way, while 4 keyrings quadruple
+    rotation ceremony risk. The single versioned keyring + previous-key
+    reads + reencrypt rotation drill is the proportionate control.
+  * Rotation/rollback: rotate via PII_ENCRYPTION_KEY_PREVIOUS +
+    reencrypt --apply (all-or-nothing, transplants abort with zero
+    writes); roll the CODE back with reencrypt --unbind --apply first
+    (strips markers, same keys/plaintext), else pre-S08 reads serve
+    marker-prefixed garbage. Both directions are test-pinned.
 """
 
 import re
@@ -130,11 +147,18 @@ class EncryptedString(TypeDecorator):
         return f"{kid}${f.encrypt(payload.encode()).decode()}"
 
     def _unwrap(self, plain: str) -> str:
-        """Strip and verify the context binding (S08-L1). Payloads without a
-        marker are pre-binding legacy rows: accepted (reencrypt upgrades
-        them), since every existing row was written that way. A marker bound
-        to a DIFFERENT column is a transplant — rejected, always."""
+        """Strip and verify the context binding (S08-L1, enforced G05).
+        Payloads without a marker are pre-binding legacy rows: accepted in
+        dev/test (reencrypt upgrades them), REJECTED in production — every
+        prod row must be migrated (reencrypt_pii.py --apply) before this
+        code serves it. A marker bound to a DIFFERENT column is a transplant
+        — rejected, always."""
         if not plain.startswith(_CTX_MARKER):
+            if self.context and settings.require_rls:
+                raise ValueError(
+                    "Unbound ciphertext in production: run "
+                    "backend/reencrypt_pii.py --apply to migrate legacy rows."
+                )
             return plain
         ctx, sep, val = plain[len(_CTX_MARKER) :].partition("\x00")
         if not sep or (self.context and ctx != self.context):

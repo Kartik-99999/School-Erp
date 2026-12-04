@@ -19,6 +19,15 @@ REPORTED and left untouched (never destroyed or auto-rebound).
 
 Run as the DB owner. The app keeps serving during the pass: reads accept old
 and new formats as long as both keys are configured.
+
+Rollback (G05): if a deploy must roll back to pre-S08 code (which reads
+bound rows as marker-prefixed garbage), strip bindings WITHOUT changing
+keys or plaintext first:
+
+    cd backend && PYTHONPATH=. ./venv/bin/python reencrypt_pii.py --unbind --apply
+
+Same all-or-nothing safety: transplants and undecryptable rows abort with
+zero writes. Dry-run without --apply.
 """
 
 import asyncio
@@ -53,9 +62,10 @@ def _bound(table: str, column: str) -> BoundEncryptedString:
     return BoundEncryptedString(f"{table}.{column}")
 
 
-def classify_value(raw: str, prefix: str, context: str = ""):
+def classify_value(raw: str, prefix: str, context: str = "", *, unbind: bool = False):
     """Classify one stored value for column ``context`` ("table.column"):
 
+    Bind mode (default):
     - ("current", None): current kid AND decrypts AND carries THIS column's
       binding. Prefix alone proves nothing (S01-L3); an unbound current-kid
       row still needs the S08-L1 upgrade.
@@ -63,6 +73,11 @@ def classify_value(raw: str, prefix: str, context: str = ""):
       current-kid ciphertext that rewrites cleanly under this column.
     - ("failed", reason): undecryptable, or bound to ANOTHER column (a
       transplant is never auto-rebound — it needs human review).
+
+    Unbind mode (``--unbind``, rollback aid): the mirror image. Bound
+    current-kid rows rewrite to UNBOUND same-key ciphertext; unbound rows
+    are already current; transplants and undecryptable rows fail (never
+    touched). Keys and plaintext never change — only the marker goes.
     """
     if "$" in raw or raw.startswith("gAAAAA"):  # ciphertext: must decrypt
         try:
@@ -70,27 +85,37 @@ def classify_value(raw: str, prefix: str, context: str = ""):
         except Exception as e:  # noqa: BLE001 — reported, row untouched
             return "failed", f"{type(e).__name__}: {e}"
         if payload.startswith("CTX1:"):
-            bound_ctx = payload[len("CTX1:") :].split("\x00", 1)[0]
+            bound_ctx, sep, val = payload[len("CTX1:") :].partition("\x00")
+            if not sep:
+                return "failed", "malformed context marker (no separator) — manual review"
             if context and bound_ctx != context:
                 return "failed", f"transplanted from {bound_ctx or '?'} — manual review"
-            val = payload.split("\x00", 1)[1]
+            if unbind:
+                if raw.startswith(prefix):
+                    return "pending", _plain.process_bind_param(val, None)
+                return "failed", "bound under a non-current kid — rotate first"
             if raw.startswith(prefix) and (not context or bound_ctx == context):
                 return "current", None
         else:
-            val = payload  # pre-binding legacy ciphertext: upgrade it
+            val = payload  # pre-binding legacy ciphertext
+            if unbind:
+                return "current", None  # already unbound: nothing to strip
             if raw.startswith(prefix) and not context:
                 return "current", None  # unscoped use keeps the S01-L3 contract
         codec = _bound(*context.split(".")) if context else _plain
         return "pending", codec.process_bind_param(val, None)
-    # Legacy plaintext: exactly what this script converts.
+    if unbind:
+        return "failed", "plaintext cannot be unbound — bind it first or leave it"
+    # Legacy plaintext: exactly what bind mode converts.
     codec = _bound(*context.split(".")) if context else _plain
     return "pending", codec.process_bind_param(raw, None)
 
 
-async def run_pass(db, apply: bool, prefix: str, targets=None) -> int:
+async def run_pass(db, apply: bool, prefix: str, targets=None, *, unbind: bool = False) -> int:
     """One classify-then-apply pass over target columns on an open
     connection/session. Separated from engine setup so tests can drive it
     against temp rows (S01-M2); ``targets`` scopes the pass (default: all).
+    ``unbind`` runs the rollback direction (strip bindings, same keys).
     Returns the process exit code."""
     total_pending = total_failed = total_current = 0
     plan = []
@@ -106,7 +131,7 @@ async def run_pass(db, apply: bool, prefix: str, targets=None) -> int:
         ).all()
         pending, failed, current = [], [], 0
         for row_id, raw in rows:
-            kind, payload = classify_value(raw, prefix, f"{table}.{column}")
+            kind, payload = classify_value(raw, prefix, f"{table}.{column}", unbind=unbind)
             if kind == "current":
                 current += 1
             elif kind == "pending":
@@ -148,6 +173,7 @@ async def run_pass(db, apply: bool, prefix: str, targets=None) -> int:
 
 async def main() -> int:
     apply = "--apply" in sys.argv
+    unbind = "--unbind" in sys.argv
     if not settings.PII_ENCRYPTION_KEY:
         print("PII_ENCRYPTION_KEY is not set — nothing to re-encrypt to. Aborting.")
         return 2
@@ -156,7 +182,7 @@ async def main() -> int:
 
     engine = create_async_engine(settings.async_database_uri)  # owner connection
     async with engine.begin() as conn:
-        code = await run_pass(conn, apply, prefix)
+        code = await run_pass(conn, apply, prefix, unbind=unbind)
     await engine.dispose()
     return code
 

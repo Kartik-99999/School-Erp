@@ -30,6 +30,11 @@ marked OWNER (needs a human/credential the mission cannot mint).
 - [ ] `docker compose build && docker compose up -d` (see `deploy/`).
 - [ ] Migrations converge empty AND existing DBs: `alembic upgrade head`
       (single head `0011`; brownfield guards in 0007–0011).
+- [ ] PII binding migration: `reencrypt_pii.py` dry-run, resolve any
+      UNDECRYPTABLE rows, then `--apply` until every column reports current.
+      REQUIRED — production now REJECTS unbound ciphertext (G05), so serving
+      traffic before this step 500s on legacy rows. Rollback past this point
+      needs `reencrypt_pii.py --unbind --apply` first (see module docstring).
 - [ ] RLS bring-up: `enable_rls.py` creates the non-owner `educore_app`
       role; startup gate `python -m app.db.rls_verify` passes.
 - [ ] Readiness: `GET /health` → `{"status":"ok"}` and `GET /readyz` →
