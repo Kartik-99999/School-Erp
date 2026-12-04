@@ -1,7 +1,8 @@
 # AGENT_HANDOFF.md — ERPCore Autonomous Production Engineering Mission
 
 Checkpoint written 2026-12-04, updated same day. All work below is committed
-and pushed; CI is green on the final SHA.
+and pushed through `3496ebc`; CI was running on the new SHAs at handoff —
+confirm green before merging anything.
 
 ## 1. Original mission
 
@@ -14,8 +15,10 @@ branding, proprietary license. Never fabricate results or weaken security.
 
 - Worktree: `/Users/kartikbhardwaj/School-Erp-fix` (remote: `origin` =
   `https://github.com/Kartik-99999/School-Erp.git`)
-- Current branch: `mission/phase3-backend`, HEAD `c65bde0`
-  (`feat(fe): boundaries, loading states, reduced motion, hero pause (G12)`)
+- Current branch: `mission/phase3-backend`, HEAD `3496ebc`
+  (`docs: tracker entry for G13 mobile offline batch`; code in `8c24f05` +
+  `9a92c6c`: mobile connectivity/errors/OfflineBanner, 9/9 vitest green,
+  tsc clean)
 - Stacked open PRs (all against their parent branch, need owner review —
   `main` requires 1 approval + green CI, agent cannot self-approve):
   [#4](https://github.com/Kartik-99999/School-Erp/pull/4) (Phase 0),
@@ -45,19 +48,22 @@ G18 (`/readyz`, verified DR drill + runbook, `/metrics` foundations),
 G19 (perf probe + bcrypt off event loop, 4.9→23.0 logins/s burst),
 G20 (tenant export endpoint + `docs/PRIVACY.md`, no compliance claims),
 G10-partial (payments + students service modules), G21 (completeness triage +
-dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGELOG/TESTING + env accuracy).
+dead-UI fixes + real homework upload), G22 (README/SECURITY/CONTRIBUTING/CHANGELOG/TESTING + env accuracy),
+G12-partial (toast system, useConfirm x13, error/loading boundaries, reduced
+motion + hero pause, onboarding + landing Playwright e2e green), G13-partial
+(dev-flag gating, config validation, vitest wired into CI, offline batch:
+connectivity/errors/banner).
 
 ## 4. Partially completed / remaining goals
 
 - G19-rest: attendance/report/CSV/multi-tenant workloads not yet probed.
-- NOT STARTED (each a large standalone workstream): G10 service modules,
-  G11 background queue, G12 frontend quality, G13 mobile readiness,
-  G21 product completeness.
-- Recommended next: **G10-incremental** — extract ONE service module
-  (e.g. payments from `fees.py`) behind the existing API, or **G21** triage
-  (inventory dead buttons/placeholder flows) to scope G12. Do NOT start
-  G11/G12/G13 without a fresh session — each needs hours + browser/device
-  verification.
+- G10-rest: 6 more service modules (admissions, exams, attendance,
+  academic-year, comms, payroll) — incremental, one per commit.
+- G12-rest: optional Three.js landing tuning only.
+- G13-rest: deep links, device build validation (needs device/EAS session).
+- NOT STARTED: G11 background queue (large standalone workstream).
+- Recommended next: **G13-rest** (deep links first, cheap) or **G12-rest**
+  Three.js tuning. G11 needs a fresh session with infra verification.
 
 ## 5. Key files changed (this checkpoint's work on top of prior phases)
 
