@@ -72,7 +72,7 @@ def test_recovery_codes_unique_and_hash_normalization():
 
 def test_mfa_token_roundtrip_and_purpose():
     uid = str(uuid.uuid4())
-    assert verify_mfa_token(create_mfa_token(uid)) == uid
+    assert verify_mfa_token(create_mfa_token(uid, token_version=0, role="Teacher")) == uid
     assert verify_mfa_token("garbage.token.here") is None
     # An access token must NOT validate as an MFA token (purpose claim differs).
     assert verify_mfa_token(create_access_token(subject=uid, role="School Admin")) is None

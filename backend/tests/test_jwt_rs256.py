@@ -53,7 +53,7 @@ def test_access_token_signed_with_private_verifies_with_public():
 
 def test_wrong_purpose_issuer_audience_rejected():
     access = create_access_token(subject="u", role="Teacher")
-    mfa = create_mfa_token("u")
+    mfa = create_mfa_token("u", token_version=0, role="Teacher")
     with pytest.raises(JWTError):
         decode_token(access, purpose="mfa")  # access token as MFA credential
     with pytest.raises(JWTError):
@@ -105,7 +105,7 @@ def test_hs256_forged_token_is_rejected():
 
 
 def test_mfa_token_rs256_roundtrip_and_purpose():
-    token = create_mfa_token("user-9")
+    token = create_mfa_token("user-9", token_version=0, role="Teacher")
     assert jwt.get_unverified_header(token)["alg"] == "RS256"
     assert verify_mfa_token(token) == "user-9"
     # An access token must not validate as an MFA token (purpose claim differs).

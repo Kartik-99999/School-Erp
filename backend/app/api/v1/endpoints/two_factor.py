@@ -69,6 +69,7 @@ async def _enrollment_user(request: Request, db: AsyncSession = Depends(deps.get
         raw = raw[7:].strip()
     if not raw:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    setup_ticket = None
     try:
         token_data = await deps.get_current_user_token_data(db, raw)
     except HTTPException:
@@ -88,6 +89,9 @@ async def _enrollment_user(request: Request, db: AsyncSession = Depends(deps.get
         ctx = await preauth.user_context(db, user_uuid)
         if not ctx or ctx["is_deleted"] or not ctx["is_active"]:
             raise HTTPException(status_code=401, detail="Not authenticated")
+        if (mfa.get("school_id") or None) != (str(ctx["school_id"]) if ctx["school_id"] else None):
+            # Tenant move between ticket issuance and enrollment.
+            raise HTTPException(status_code=401, detail="Not authenticated")
         try:
             await _scope_preauthed_session(db, ctx["school_id"], ctx["role_name"] or "Student")
         except HTTPException:
@@ -95,6 +99,7 @@ async def _enrollment_user(request: Request, db: AsyncSession = Depends(deps.get
         token_data = deps.TokenData(
             user_id=str(user_uuid), school_id=ctx["school_id"], role=ctx["role_name"]
         )
+        setup_ticket = mfa
     try:
         user_uuid = UUID(str(token_data.user_id))
     except (ValueError, TypeError):
@@ -102,6 +107,18 @@ async def _enrollment_user(request: Request, db: AsyncSession = Depends(deps.get
     user = (await db.execute(select(User).filter(User.id == user_uuid))).scalars().first()
     if not user or not user.is_active or user.is_deleted:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    if setup_ticket is not None:
+        # G01: a setup ticket is only valid while NOTHING about the account
+        # changed since step 1 — a password reset, role change, or MFA state
+        # change in between (all tv-bumping) kills the ticket. Same generic
+        # message (the caller must log in fresh); pre-binding tickets (no
+        # tv/role claims) fail here too.
+        live_role = token_data.role or "Student"
+        if (
+            setup_ticket.get("tv") != (user.token_version or 0)
+            or setup_ticket.get("role") != live_role
+        ):
+            raise HTTPException(status_code=401, detail="Not authenticated")
     return user
 
 
@@ -375,8 +392,20 @@ async def two_factor_verify_login(
     if not user or not user.is_active:
         raise invalid_session
 
+    # G01 lifecycle binding: the ticket pins the step-1 session generation
+    # and role. ANY drift since (password reset/change, role/school change,
+    # deactivation, MFA disable/re-enroll — all bump tv via app code or the
+    # 0005 trigger) kills the half-open flow: the client must authenticate
+    # fresh. Same generic message — no state-change oracle. Pre-binding
+    # tickets (no tv/role claims) fail here too (fail closed).
+    if mfa.get("tv") != (user.token_version or 0) or mfa.get("role") != role_name:
+        raise invalid_session
+
     # Row-locked: concurrent verifications serialize here so a TOTP step or
-    # recovery code can't be consumed twice (S07 single-use).
+    # recovery code can't be consumed twice (S07 single-use). The lock also
+    # orders us against a concurrent /disable (whose DELETE waits): either
+    # it lands first and the branch below rejects, or we commit first and
+    # its tv bump kills the token we just issued. No TOCTOU either way.
     tfa = (
         (
             await db.execute(
@@ -387,8 +416,14 @@ async def two_factor_verify_login(
         .first()
     )
     if not tfa or not tfa.is_enabled:
-        # 2FA was disabled between step 1 and step 2 — nothing to verify; issue tokens.
-        return await _issue_login_tokens(db, user, request, role_name)
+        # G02 fail-closed: 2FA was disabled between step 1 and step 2 (or
+        # admin-reset). The old code issued full tokens here with NO code
+        # check — a phished password + a concurrently-reset second factor
+        # meant account takeover. Legit unenrolled users never hold
+        # challenge tokens (they take the no-2FA or setup path), so
+        # reaching this branch always means mid-flow state change: force a
+        # fresh login instead of minting tokens.
+        raise invalid_session
 
     code = (payload.code or "").strip()
     used_recovery = False

@@ -396,7 +396,15 @@ async def login_access_token(
             status_code=status.HTTP_200_OK,
             content={
                 "requires_2fa": True,
-                "mfa_token": create_mfa_token(ident["user_id"], ident["school_id"]),
+                # G01: pin the step-1 session generation + role; step-2
+                # rejects on any drift (.get defaults fail closed: a missing
+                # tv can never equal the live one).
+                "mfa_token": create_mfa_token(
+                    ident["user_id"],
+                    ident["school_id"],
+                    token_version=ident.get("token_version", 0) or 0,
+                    role=role_name,
+                ),
                 "token_type": "mfa",
             },
         )
@@ -412,7 +420,13 @@ async def login_access_token(
             status_code=status.HTTP_200_OK,
             content={
                 "requires_2fa_setup": True,
-                "mfa_token": create_mfa_token(ident["user_id"], ident["school_id"], for_setup=True),
+                "mfa_token": create_mfa_token(
+                    ident["user_id"],
+                    ident["school_id"],
+                    for_setup=True,
+                    token_version=ident.get("token_version", 0) or 0,
+                    role=role_name,
+                ),
                 "token_type": "mfa",
             },
         )

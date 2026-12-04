@@ -78,13 +78,26 @@ def create_access_token(
 
 
 def create_mfa_token(
-    subject: Union[str, Any], school_id: Union[str, Any] = None, *, for_setup: bool = False
+    subject: Union[str, Any],
+    school_id: Union[str, Any] = None,
+    *,
+    for_setup: bool = False,
+    token_version: int,
+    role: str,
 ) -> str:
     """Issue a short-lived token proving step-1 (password) succeeded but 2FA is still
     pending. Carries ``purpose='mfa'`` (or ``'mfa_setup'`` for first-enrollment
     tickets) so it can never be used as an access token — or replayed across
     the verify/setup steps — plus the step-1 school so step-2 can cross-check
-    the account didn't move tenants."""
+    the account didn't move tenants.
+
+    G01 lifecycle binding: the ticket also pins the step-1 session generation
+    (``tv``) and role. Step-2 (/verify, /setup, /enable) re-reads both fresh
+    and rejects on ANY drift — password reset/change, role/school change,
+    deactivation, and MFA disable/re-enroll (all bump ``tv`` via app code or
+    the 0005 trigger) kill in-flight tickets. Tickets minted before this
+    binding carry no tv/role and fail closed (5-minute lifetime bounds the
+    transition pain to one re-login)."""
     expire = datetime.utcnow() + timedelta(minutes=MFA_TOKEN_EXPIRE_MINUTES)
     return _sign(
         {
@@ -94,6 +107,8 @@ def create_mfa_token(
             "sub": str(subject),
             "purpose": PURPOSE_MFA_SETUP if for_setup else PURPOSE_MFA,
             "school_id": str(school_id) if school_id else None,
+            "tv": int(token_version),
+            "role": str(role),
         }
     )
 

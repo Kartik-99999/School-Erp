@@ -689,8 +689,8 @@ def test_mfa_token_purposes_do_not_cross():
         verify_mfa_token_payload,
     )
 
-    challenge = create_mfa_token("user-1", "school-1")
-    ticket = create_mfa_token("user-1", "school-1", for_setup=True)
+    challenge = create_mfa_token("user-1", "school-1", token_version=0, role="Teacher")
+    ticket = create_mfa_token("user-1", "school-1", for_setup=True, token_version=0, role="Teacher")
     assert verify_mfa_token_payload(challenge)["sub"] == "user-1"
     assert verify_mfa_setup_token_payload(ticket)["sub"] == "user-1"
     assert verify_mfa_token_payload(ticket) is None

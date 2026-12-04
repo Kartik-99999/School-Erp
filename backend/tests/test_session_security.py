@@ -297,7 +297,9 @@ async def test_mfa_token_cannot_call_apis(env, ac, owner_session):
     # ...and a *challenge* token is not a *setup* ticket either (S01-AUTH-F1):
     # /setup accepts access tokens or setup tickets, never challenge tokens.
     assert (await ac.post(f"{API}/auth/2fa/setup", headers=mfa_h)).status_code == 401
-    assert create_mfa_token("u") is not None  # helper import sanity
+    assert (
+        create_mfa_token("u", token_version=0, role="Teacher") is not None
+    )  # helper import sanity
 
 
 async def test_admin_mfa_requirement_and_enrollment(env, ac, owner_session, monkeypatch):
