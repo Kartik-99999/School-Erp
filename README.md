@@ -119,6 +119,9 @@ PYTHONPATH=. ./venv/bin/python -m alembic upgrade head   # tables + RLS policies
 # 2. Backend (port 8000)
 cd backend && PYTHONPATH=. ./venv/bin/python -m uvicorn app.main:app --port 8000
 
+# 2b. Background worker (separate terminal; processes queued jobs)
+cd backend && PYTHONPATH=. ./venv/bin/python -m app.worker.worker
+
 # 3. Frontend (port 3001)
 cd frontend && npm install && npm run dev
 ```

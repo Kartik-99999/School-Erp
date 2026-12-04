@@ -14,6 +14,7 @@ from app.api.v1.endpoints import (
     exams,
     fees,
     hostel,
+    jobs,
     leaves,
     library,
     messaging,
@@ -51,6 +52,7 @@ api_router.include_router(exams.router, prefix="/exams", tags=["exams"])
 api_router.include_router(transport.router, prefix="/transport", tags=["transport"])
 api_router.include_router(library.router, prefix="/library", tags=["library"])
 api_router.include_router(hostel.router, prefix="/hostel", tags=["hostel"])
+api_router.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 api_router.include_router(communication.router, prefix="/communication", tags=["communication"])
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])
 api_router.include_router(resources.router, prefix="/resources", tags=["resources"])

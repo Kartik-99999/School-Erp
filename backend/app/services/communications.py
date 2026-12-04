@@ -26,7 +26,6 @@ from app.models.communication import (
     PollOption,
     PollVote,
 )
-from app.models.school import School
 from app.models.staff import Staff
 from app.models.students import Parent, Student
 from app.schemas.communication import (
@@ -217,19 +216,34 @@ async def gather_broadcast_recipients(
     return recipients
 
 
-async def log_broadcast_queued(
+def broadcast_idempotency_key(msg_in: BroadcastMessageCreate, recipients: List[str]) -> str:
+    """Stable key for a broadcast's content: an identical double-submit (retry,
+    double-click) maps to the same key and is deduped to one job."""
+    import hashlib
+
+    canonical = "|".join(
+        [
+            msg_in.channel,
+            msg_in.recipient_type,
+            msg_in.subject or "",
+            msg_in.message_content,
+            ",".join(sorted(recipients)),
+        ]
+    )
+    return "broadcast:" + hashlib.sha256(canonical.encode()).hexdigest()
+
+
+async def create_broadcast_log(
     db: AsyncSession,
     school_id: str,
     msg_in: BroadcastMessageCreate,
     recipients: List[str],
     sent_by: UUID,
-) -> School:
-    """Load the school (for the WhatsApp opt-in gate) and log the broadcast as
-    Processing. Returns the school for the background fan-out task."""
-    school_uuid = UUID(school_id)
-    school = (await db.execute(select(School).filter(School.id == school_uuid))).scalars().first()
+) -> MessageLog:
+    """Log the broadcast as Processing; the worker resolves it to
+    Sent / Partial / Failed after the fan-out job runs."""
     log = MessageLog(
-        school_id=school_uuid,
+        school_id=UUID(school_id),
         channel=msg_in.channel,
         recipient_type=msg_in.recipient_type,
         recipient_count=len(recipients),
@@ -239,7 +253,17 @@ async def log_broadcast_queued(
     )
     db.add(log)
     await db.commit()
-    return school
+    await db.refresh(log)
+    return log
+
+
+async def delete_broadcast_log(db: AsyncSession, log_id) -> None:
+    """Remove a just-created log whose job lost the enqueue race (the winning
+    job references the winner's log)."""
+    log = await db.get(MessageLog, log_id)
+    if log is not None:
+        await db.delete(log)
+        await db.commit()
 
 
 async def list_message_logs(db: AsyncSession, school_id: str) -> List[MessageLog]:

@@ -1,7 +1,7 @@
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
@@ -19,6 +19,7 @@ from app.schemas.communication import (
     PollVoteCreate,
 )
 from app.services import communications as comms_service
+from app.worker.queue import enqueue, find_by_key
 
 router = APIRouter()
 
@@ -72,26 +73,36 @@ async def toggle_pin_notice(
 )
 async def broadcast_message(
     msg_in: BroadcastMessageCreate,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     recipients = await comms_service.gather_broadcast_recipients(db, school_id, msg_in)
-    # Dispatch via background task to prevent timeout. The school is loaded once
-    # for the WhatsApp opt-in gate (reading a loaded scalar attr is safe even
-    # on the detached instance); the log is committed before we return.
-    school = await comms_service.log_broadcast_queued(
-        db, school_id, msg_in, recipients, UUID(token_data.user_id)
-    )
-    background_tasks.add_task(
-        comms_service.process_broadcast_fanout,
-        recipients,
-        msg_in.channel,
-        msg_in.subject,
-        msg_in.message_content,
-        school,
-    )
+    # Durable queue (G11) instead of fire-and-forget BackgroundTasks: an
+    # identical double-submit dedupes to the one already-queued job. The
+    # pre-check avoids an orphan log in the common sequential case; the
+    # created flag closes the concurrent double-submit race atomically.
+    key = comms_service.broadcast_idempotency_key(msg_in, recipients)
+    existing = await find_by_key(db, UUID(school_id), key)
+    if existing is None:
+        log = await comms_service.create_broadcast_log(
+            db, school_id, msg_in, recipients, UUID(token_data.user_id)
+        )
+        _, created = await enqueue(
+            db,
+            school_id=UUID(school_id),
+            kind="broadcast_fanout",
+            payload={
+                "recipients": recipients,
+                "channel": msg_in.channel,
+                "subject": msg_in.subject,
+                "message_content": msg_in.message_content,
+                "log_id": str(log.id),
+            },
+            idempotency_key=key,
+        )
+        if not created:
+            await comms_service.delete_broadcast_log(db, log.id)
     return APIResponse(
         success=True, message=f"Broadcast queued successfully for {len(recipients)} recipients."
     )
