@@ -8,9 +8,12 @@ could bypass tenant isolation:
     migration/owner credentials;
   * any ``school_id`` table lacks RLS or has no policy (drift: a migration
     added a table without re-running ``enable_rls.py``);
-  * any policy's actual predicate doesn't enforce tenant isolation (a
-    redefined permissive ``tenant_isolation ... USING (true)`` must fail —
-    names alone are never trusted);
+  * any policy's stored predicate isn't EXACTLY the installer's canonical
+    form (whitespace-tolerant comparison — names AND substrings are never
+    trusted: smuggled tautologies and vacuous ORs mention every magic
+    string while permitting all rows);
+  * a behavioral probe (bogus tenant, one table per predicate form) sees
+    any row at all;
   * an unexpected table without ``school_id`` ships without RLS;
   * the pre-auth lookup functions are missing, weakened, or misconfigured.
 
@@ -22,13 +25,55 @@ for CI / deploy checks: ``PYTHONPATH=. ./venv/bin/python -m app.db.rls_verify``
 import asyncio
 import re
 import sys
+import uuid
 
 from sqlalchemy import text
+
+# Canonical policy predicates, EXACTLY as PostgreSQL 15 deparses the
+# installer's expressions (enable_rls.py: STRICT_PREDICATE, SCHOOL_PREDICATE,
+# _user_scoped_predicate, _BYPASS). Compared after whitespace normalization
+# (single-line here vs. possible reflow in pg_policies) — token-level exact,
+# whitespace-tolerant. Substring checks alone are INSUFFICIENT here: a stored
+# tautology such as USING ('school_id app.current_tenant app.bypass_rls' =
+# 'school_id app.current_tenant app.bypass_rls') contains every magic string
+# while permitting all rows, as does a vacuous `... OR true`. Any deviation
+# from these forms fails loudly. Regenerate from a fresh enable_rls.py install
+# if the installer predicates ever change (both files version together).
+_CTX = "(NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid"
+_BYPASS_ONLY = "(current_setting('app.bypass_rls'::text, true) = 'on'::text)"
+_STRICT_QUAL = f"((school_id = {_CTX}) OR {_BYPASS_ONLY})"
+_SCHOOL_QUAL = f"((id = {_CTX}) OR {_BYPASS_ONLY})"
+_TOKEN_QUAL_TEMPLATE = (
+    f"({_BYPASS_ONLY} OR (EXISTS ( SELECT 1 FROM users u "
+    f"WHERE ((u.id = {{table}}.user_id) AND (u.school_id = {_CTX})))))"
+)
+_TOKEN_TABLES = (
+    "refresh_tokens",
+    "password_reset_tokens",
+    "two_factor_secrets",
+    "two_factor_recovery_codes",
+)
+_WS_RE = re.compile(r"\s+")
+
+
+def _normalize_predicate(text_value: str | None) -> str:
+    return _WS_RE.sub(" ", text_value or "").strip()
 
 
 async def verify_rls_enforced(engine) -> None:
     """Raise ``RuntimeError`` if tenant isolation is not enforced on ``engine``."""
     async with engine.connect() as conn:
+        # Canonical deparsed predicates below are PostgreSQL 15 output. The
+        # deparser can reflow across major versions, so refuse to vouch on
+        # anything else — loudly, not silently.
+        version_num = int((await conn.execute(text("SHOW server_version_num"))).scalar() or 0)
+        if version_num // 10000 != 15:
+            raise RuntimeError(
+                f"RLS check FAILED: canonical predicates are captured for "
+                f"PostgreSQL 15, server reports version_num {version_num} — "
+                f"re-capture _STRICT_QUAL/_SCHOOL_QUAL/_TOKEN_QUAL_TEMPLATE "
+                f"on the new major before trusting this gate."
+            )
         role = (
             (
                 await conn.execute(
@@ -109,33 +154,33 @@ async def verify_rls_enforced(engine) -> None:
                 + ", ".join(f"{t}.{p}" for t, p in strict)
                 + " — re-run enable_rls.py to converge."
             )
-        # Semantics, not names: a redefined `tenant_isolation ... USING (true)`
-        # would pass every check above. The stored predicate must actually
-        # reference the tenant column AND both RLS settings (fail-closed tenant
-        # match OR explicit bypass).
-        weak = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT p.tablename FROM pg_policies p "
-                        "JOIN information_schema.columns c ON c.table_name = p.tablename "
-                        "  AND c.table_schema = 'public' AND c.column_name = 'school_id' "
-                        "WHERE p.schemaname = 'public' AND p.policyname = 'tenant_isolation' "
-                        "  AND (coalesce(p.qual, '') NOT LIKE '%school_id%' "
-                        "    OR coalesce(p.qual, '') NOT LIKE '%app.current_tenant%' "
-                        "    OR coalesce(p.qual, '') NOT LIKE '%app.bypass_rls%' "
-                        "    OR coalesce(p.with_check, '') NOT LIKE '%school_id%') "
-                        "ORDER BY 1"
-                    )
+        # Semantics, not names AND not substrings: the stored predicate must
+        # be EXACTLY the installer's canonical form (whitespace-tolerant).
+        # Substring checks would pass a smuggled tautology
+        # (USING ('school_id ...' = 'school_id ...')) or a vacuous OR that
+        # mentions every magic string while permitting all rows.
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT p.tablename, coalesce(p.qual, ''), "
+                    "coalesce(p.with_check, '') FROM pg_policies p "
+                    "JOIN information_schema.columns c ON c.table_name = p.tablename "
+                    "  AND c.table_schema = 'public' AND c.column_name = 'school_id' "
+                    "WHERE p.schemaname = 'public' AND p.policyname = 'tenant_isolation' "
+                    "ORDER BY 1"
                 )
             )
-            .scalars()
-            .all()
+        ).all()
+        want = _normalize_predicate(_STRICT_QUAL)
+        weak = sorted(
+            t
+            for t, qual, check in rows
+            if _normalize_predicate(qual) != want or _normalize_predicate(check) != want
         )
         if weak:
             raise RuntimeError(
-                "RLS check FAILED: tenant_isolation predicate weakened (must match "
-                "school_id to app.current_tenant or app.bypass_rls) on: "
+                "RLS check FAILED: tenant_isolation predicate is not the "
+                "canonical strict form on: "
                 + ", ".join(weak)
                 + " — re-run enable_rls.py to converge."
             )
@@ -201,9 +246,8 @@ async def verify_rls_enforced(engine) -> None:
                     f"RLS check FAILED: {table} policies are {sorted(got)}, "
                     f"expected {want} — re-run enable_rls.py to converge."
                 )
-        # Special-table predicate semantics: schools must match on id-to-tenant,
-        # token tables on owner-tenant, plans read must stay open and plans
-        # write bypass-only.
+        # Special-table predicate semantics, canonical-compared (same
+        # rationale as above — no substring trust).
         sem = (
             await conn.execute(
                 text(
@@ -217,31 +261,59 @@ async def verify_rls_enforced(engine) -> None:
                 )
             )
         ).all()
+        want_school = _normalize_predicate(_SCHOOL_QUAL)
+        want_bypass = _normalize_predicate(_BYPASS_ONLY)
         for table, policy, cmd, qual, check in sem:
-            ok = (
-                table == "schools"
-                and "app.current_tenant" in qual
-                and "app.bypass_rls" in qual
-                or table
-                in (
-                    "refresh_tokens",
-                    "password_reset_tokens",
-                    "two_factor_secrets",
-                    "two_factor_recovery_codes",
+            qn, cn = _normalize_predicate(qual), _normalize_predicate(check)
+            if table == "schools":
+                ok = qn == want_school and cn == want_school
+            elif table in _TOKEN_TABLES:
+                want_tok = _normalize_predicate(_TOKEN_QUAL_TEMPLATE.format(table=table))
+                ok = qn == want_tok and cn == want_tok
+            elif table == "subscription_plans":
+                ok = (
+                    policy == "plan_read"
+                    and cmd == "SELECT"
+                    and qn == "true"
+                    or policy == "plan_admin_write"
+                    and qn == want_bypass
+                    and cn == want_bypass
                 )
-                and "app.bypass_rls" in qual
-                and "EXISTS" in qual
-                or table == "subscription_plans"
-                and (
-                    (policy == "plan_read" and cmd == "SELECT" and qual == "true")
-                    or (policy == "plan_admin_write" and "app.bypass_rls" in qual)
-                )
-            )
+            else:  # pragma: no cover — query enumerates exactly these tables
+                ok = False
             if not ok:
                 raise RuntimeError(
-                    f"RLS check FAILED: {table}.{policy} predicate weakened "
-                    f"(qual={qual[:80]!r}) — re-run enable_rls.py to converge."
+                    f"RLS check FAILED: {table}.{policy} predicate is not the "
+                    f"canonical form (qual={qual[:80]!r}) — re-run enable_rls.py."
                 )
+        # Behavioral proof, not just text: as the app role under a bogus
+        # tenant, one table per predicate FORM (school_id / id-rooted /
+        # EXISTS-scoped) must expose ZERO rows. This proves the enforcement
+        # mechanism itself (settings wiring, RLS actually evaluated) beyond
+        # the static form checks above; three tables bound the cost (a full
+        # count(*) per table would seq-scan giants like audit_logs on every
+        # boot). Read-only; vacuous on an empty database (the canonical
+        # checks above carry the form guarantee there). Runs on a separate
+        # connection; both settings are RESET in a finally so pooled
+        # connections are never poisoned.
+        bogus = str(uuid.uuid4())
+        async with engine.connect() as probe:
+            await probe.execute(text("RESET app.bypass_rls"))
+            await probe.execute(
+                text("SELECT set_config('app.current_tenant', :t, false)"),
+                {"t": bogus},
+            )
+            try:
+                for t in ("schools", "students", "refresh_tokens"):
+                    n = (await probe.execute(text(f'SELECT count(*) FROM public."{t}"'))).scalar()
+                    if n:
+                        raise RuntimeError(
+                            f"RLS check FAILED: {n} row(s) of {t} visible "
+                            f"to unmatched tenant {bogus} — policy not enforcing."
+                        )
+            finally:
+                await probe.execute(text("RESET app.current_tenant"))
+                await probe.execute(text("RESET app.bypass_rls"))
         # audit_logs append-only: no non-owner role may hold UPDATE/DELETE.
         # Parsed from the ACL (role-name agnostic), so drift fails loudly.
         relacl = (

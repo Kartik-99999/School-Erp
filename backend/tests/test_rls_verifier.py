@@ -69,7 +69,7 @@ async def test_verifier_rejects_redefined_predicate(app_engine, owner):
     await _exec(owner, "DROP POLICY tenant_isolation ON students")
     await _exec(owner, "CREATE POLICY tenant_isolation ON students USING (true) WITH CHECK (true)")
     try:
-        with pytest.raises(RuntimeError, match="predicate weakened"):
+        with pytest.raises(RuntimeError, match="not the canonical strict form"):
             await verify_rls_enforced(app_engine)
     finally:
         await _reconverge()

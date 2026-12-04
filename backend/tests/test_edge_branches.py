@@ -457,25 +457,35 @@ async def test_rls_verify_mocked(monkeypatch):
     role_ok = [{"rolname": "app_user", "rolsuper": False, "rolbypassrls": False}]
     tio = ["tenant_isolation"]
     plans_ok = ["plan_admin_write", "plan_read"]
+    strict = rls_verify._STRICT_QUAL
+    school = rls_verify._SCHOOL_QUAL
+    bypass = rls_verify._BYPASS_ONLY
+    tok = lambda t: rls_verify._TOKEN_QUAL_TEMPLATE.format(table=t)  # noqa: E731
     sem_ok = [
-        ("schools", "tenant_isolation", "ALL", "id = app.current_tenant OR app.bypass_rls", ""),
-        ("refresh_tokens", "tenant_isolation", "ALL", "app.bypass_rls OR EXISTS (SELECT)", ""),
+        ("schools", "tenant_isolation", "ALL", school, school),
+        ("refresh_tokens", "tenant_isolation", "ALL", tok("refresh_tokens"), tok("refresh_tokens")),
         (
             "password_reset_tokens",
             "tenant_isolation",
             "ALL",
-            "app.bypass_rls OR EXISTS (SELECT)",
-            "",
+            tok("password_reset_tokens"),
+            tok("password_reset_tokens"),
         ),
-        ("two_factor_secrets", "tenant_isolation", "ALL", "app.bypass_rls OR EXISTS (SELECT)", ""),
+        (
+            "two_factor_secrets",
+            "tenant_isolation",
+            "ALL",
+            tok("two_factor_secrets"),
+            tok("two_factor_secrets"),
+        ),
         (
             "two_factor_recovery_codes",
             "tenant_isolation",
             "ALL",
-            "app.bypass_rls OR EXISTS (SELECT)",
-            "",
+            tok("two_factor_recovery_codes"),
+            tok("two_factor_recovery_codes"),
         ),
-        ("subscription_plans", "plan_admin_write", "ALL", "app.bypass_rls = 'on'", ""),
+        ("subscription_plans", "plan_admin_write", "ALL", bypass, bypass),
         ("subscription_plans", "plan_read", "SELECT", "true", ""),
     ]
     fns_ok = [
@@ -491,15 +501,18 @@ async def test_rls_verify_mocked(monkeypatch):
     ]
 
     def healthy(*overrides):
-        # Query order in verify_rls_enforced: role, owned, missing, extra,
-        # weak, stray, 6 policy sets (sorted: password_reset, refresh,
-        # schools, plans, recovery, secrets), semantics, relacl, owner, fns.
+        # Query order in verify_rls_enforced: version, role, owned, missing,
+        # extra, weak-rows, stray, 6 policy sets (sorted: password_reset,
+        # refresh, schools, plans, recovery, secrets), semantics, probe
+        # (reset, set, 3 counts, reset, reset), relacl, owner, fns. The probe
+        # reuses the same scripted connection (one side_effect list).
         seq = [
+            ["150018"],
             role_ok,
             [0],
             [],
             [],
-            [],
+            [("students", strict, strict)],
             [],
             tio,
             tio,
@@ -508,6 +521,13 @@ async def test_rls_verify_mocked(monkeypatch):
             tio,
             tio,
             sem_ok,
+            [],
+            [None],
+            [0],
+            [0],
+            [0],
+            [],
+            [],
             ["{postgres=arwdDxt/postgres,app_user=ar/postgres}"],
             ["postgres"],
             fns_ok,
@@ -517,31 +537,35 @@ async def test_rls_verify_mocked(monkeypatch):
         return scripted(seq)
 
     await rls_verify.verify_rls_enforced(healthy())  # must not raise
-    bad_role = healthy((0, [{"rolname": "postgres", "rolsuper": True, "rolbypassrls": False}]))
+    with _pt.raises(RuntimeError, match="PostgreSQL 15"):
+        await rls_verify.verify_rls_enforced(healthy((0, ["140012"])))
+    bad_role = healthy((1, [{"rolname": "postgres", "rolsuper": True, "rolbypassrls": False}]))
     with _pt.raises(RuntimeError, match="superuser"):
         await rls_verify.verify_rls_enforced(bad_role)
     with _pt.raises(RuntimeError, match="owns 3"):
-        await rls_verify.verify_rls_enforced(healthy((1, [3])))
+        await rls_verify.verify_rls_enforced(healthy((2, [3])))
     with _pt.raises(RuntimeError, match="secrets"):
-        await rls_verify.verify_rls_enforced(healthy((2, ["secrets"])))
+        await rls_verify.verify_rls_enforced(healthy((3, ["secrets"])))
     with _pt.raises(RuntimeError, match="wide_open"):
-        await rls_verify.verify_rls_enforced(healthy((3, [("students", "wide_open")])))
-    with _pt.raises(RuntimeError, match="predicate weakened"):
-        await rls_verify.verify_rls_enforced(healthy((4, ["students"])))
+        await rls_verify.verify_rls_enforced(healthy((4, [("students", "wide_open")])))
+    with _pt.raises(RuntimeError, match="canonical strict form"):
+        await rls_verify.verify_rls_enforced(healthy((5, [("students", "true", "true")])))
     with _pt.raises(RuntimeError, match="canary_noschool"):
-        await rls_verify.verify_rls_enforced(healthy((5, ["canary_noschool"])))
+        await rls_verify.verify_rls_enforced(healthy((6, ["canary_noschool"])))
     with _pt.raises(RuntimeError, match="expected"):
-        await rls_verify.verify_rls_enforced(healthy((9, ["plan_read", "oops"])))
+        await rls_verify.verify_rls_enforced(healthy((10, ["plan_read", "oops"])))
+    with _pt.raises(RuntimeError, match="visible to unmatched tenant"):
+        await rls_verify.verify_rls_enforced(healthy((17, [2])))
     with _pt.raises(RuntimeError, match="append-only violated"):
         await rls_verify.verify_rls_enforced(
-            healthy((13, ["{postgres=arwdDxt/postgres,app_user=arwd/postgres}"]))
+            healthy((21, ["{postgres=arwdDxt/postgres,app_user=arwd/postgres}"]))
         )
     with _pt.raises(RuntimeError, match="pre-auth"):
-        await rls_verify.verify_rls_enforced(healthy((15, [])))
+        await rls_verify.verify_rls_enforced(healthy((23, [])))
     with _pt.raises(RuntimeError, match="PUBLIC can EXECUTE"):
         names = [r[0] for r in fns_ok]
         bad_acl = [(n, True, "search_path=public, pg_temp", "postgres", "") for n in names]
-        await rls_verify.verify_rls_enforced(healthy((15, bad_acl)))
+        await rls_verify.verify_rls_enforced(healthy((23, bad_acl)))
     # Script entrypoint reports both outcomes.
     monkeypatch.setattr(
         rls_verify, "verify_app_connection", AsyncMock(side_effect=RuntimeError("bad"))
