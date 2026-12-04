@@ -27,7 +27,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 
 - S00 baseline: DONE (this entry).
 - S01 differential audit: DONE (batches 1–10; 299/299 green).
-- S02–S20: NOT STARTED.
+- S02 dependency advisories: DONE (backend clean; FE 6→0; mobile 9→3+exception; CI gate live).
+- S03–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -123,3 +124,20 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   transplant -> S08.
 - Ledger total: 29 FIXED (+1 test-only) + 5 FALSE POSITIVES + 2 OPEN.
 - Suite: 299/299 green. Goal status: S01 DONE.
+
+## S02 dependency advisories (DONE)
+- Backend: pip-audit clean (no findings); CI already gates strictly.
+- Frontend: refreshed to 26 advisories on next@14.2.35 (3 critical RCEs;
+  no 14.x backport exists). Upgraded to next@15.5.29 (minimal major clearing
+  all ranges; React 18 + next-auth v4 kept) + postcss ^8.5.34 override.
+  Audit 6→0. Compat: awaited async headers() in / and /login, middleware
+  import off next/dist internal; verified via production build, vitest
+  17/17, and runtime smoke (/, /login, /terms 200; /admin, /teacher 307
+  to signin through withAuth).
+- Mobile: overrides clear 6/9 (image-size→2.3.0 with metro-interop proof,
+  glob→14.0.6, minimatch→11.0.10, uuid→11.x); verified via vitest 17/17,
+  ngrok load, expo export. zod GHSA-mrhx (dev-only via @expo/cli, no
+  in-SDK fix) → explicit expiring exception (2027-06-04).
+- Replaced `npm audit --audit-level=high || true` with
+  scripts/audit-gate.py in CI (fails on unapproved high/critical, expired
+  or out-of-scope exceptions; all three modes negative-tested).
