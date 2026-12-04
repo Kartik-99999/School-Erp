@@ -1,4 +1,6 @@
+import hashlib
 import io
+import json
 import logging
 from datetime import datetime
 from typing import Any, List, Optional
@@ -6,7 +8,7 @@ from uuid import UUID
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import asc, desc, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -366,6 +368,7 @@ async def promote_students(
 async def bulk_import_students(
     request: Request,
     file: UploadFile = File(...),
+    background: bool = False,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
@@ -375,6 +378,43 @@ async def bulk_import_students(
         df = pd.read_csv(io.BytesIO(content))
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid CSV format")
+
+    if background:
+        # Large files escape request timeouts: rows ride the durable queue
+        # (NaN-safe JSON records) and the client polls GET /jobs/{id}.
+        from app.worker.jobs import CSV_ASYNC_PAYLOAD_MAX_BYTES, MAX_CSV_ASYNC_ROWS
+        from app.worker.queue import enqueue
+
+        if len(df) > MAX_CSV_ASYNC_ROWS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"CSV exceeds {MAX_CSV_ASYNC_ROWS} rows; split the file.",
+            )
+        records = json.loads(df.to_json(orient="records", date_format="iso"))
+        job_id, _ = await enqueue(
+            db,
+            school_id=UUID(school_id),
+            kind="csv_import",
+            payload={"target": "students", "rows": records, "filename": file.filename},
+            idempotency_key=f"csv:{school_id}:{file.filename}:{len(df)}:{hashlib.sha256(content).hexdigest()[:16]}",
+            payload_max_bytes=CSV_ASYNC_PAYLOAD_MAX_BYTES,
+        )
+        await record_audit(
+            db,
+            action="student.import_queued",
+            school_id=UUID(school_id),
+            actor_user_id=UUID(token_data.user_id),
+            actor_role=token_data.role,
+            entity_type="BackgroundJob",
+            entity_id=job_id,
+            summary=f"Async CSV import queued ({len(df)} rows)",
+            ip_address=request.client.host if request.client else None,
+        )
+        await db.commit()
+        return JSONResponse(
+            status_code=202,
+            content={"success": True, "data": {"job_id": str(job_id)}, "message": "Import queued"},
+        )
 
     success_count, errors = await import_csv_rows(db, school_id, df)
 

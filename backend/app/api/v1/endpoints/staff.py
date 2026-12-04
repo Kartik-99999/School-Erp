@@ -1,9 +1,12 @@
+import hashlib
+import json
 import logging
 from datetime import date
 from typing import Any, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -62,7 +65,6 @@ def _directory_view(staff, role: str):
 
 
 import io
-from datetime import datetime
 
 import pandas as pd
 
@@ -75,9 +77,12 @@ from app.schemas.students import BulkImportResult
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
 async def bulk_import_staff(
+    request: Request,
     file: UploadFile = File(...),
+    background: bool = False,
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
 ) -> Any:
     content = await read_bounded_upload(file, MAX_CSV_BYTES)
     try:
@@ -85,37 +90,44 @@ async def bulk_import_staff(
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid CSV format")
 
-    success_count = 0
-    errors = []
+    if background:
+        from app.worker.jobs import CSV_ASYNC_PAYLOAD_MAX_BYTES, MAX_CSV_ASYNC_ROWS
+        from app.worker.queue import enqueue
 
-    for index, row in df.iterrows():
-        try:
-            staff_in = StaffCreate(
-                first_name=row["first_name"],
-                last_name=row["last_name"],
-                employee_id=str(row.get("employee_id", "")),
-                designation=str(row.get("designation", "")),
-                department=str(row.get("department", "")),
-                dob=(
-                    datetime.strptime(row["dob"], "%Y-%m-%d").date()
-                    if pd.notnull(row.get("dob"))
-                    else None
-                ),
-                gender=str(row.get("gender", "")),
-                phone=str(row.get("phone", "")),
-                email=str(row["email"]),
-                role_name=str(row.get("role_name", "Teacher")),
+        if len(df) > MAX_CSV_ASYNC_ROWS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"CSV exceeds {MAX_CSV_ASYNC_ROWS} rows; split the file.",
             )
-            await crud_staff.create_with_user(db=db, obj_in=staff_in, school_id=school_id)
-            success_count += 1
-        except Exception:
-            logger.exception("Bulk import row %s failed", index + 2)
-            errors.append(
-                {
-                    "row": index + 2,
-                    "error": "Row could not be imported (duplicate or invalid data).",
-                }
-            )
+        records = json.loads(df.to_json(orient="records", date_format="iso"))
+        job_id, _ = await enqueue(
+            db,
+            school_id=UUID(school_id),
+            kind="csv_import",
+            payload={"target": "staff", "rows": records, "filename": file.filename},
+            idempotency_key=f"csv:{school_id}:{file.filename}:{len(df)}:{hashlib.sha256(content).hexdigest()[:16]}",
+            payload_max_bytes=CSV_ASYNC_PAYLOAD_MAX_BYTES,
+        )
+        await record_audit(
+            db,
+            action="staff.import_queued",
+            school_id=UUID(school_id),
+            actor_user_id=UUID(token_data.user_id),
+            actor_role=token_data.role,
+            entity_type="BackgroundJob",
+            entity_id=job_id,
+            summary=f"Async staff CSV import queued ({len(df)} rows)",
+            ip_address=request.client.host if request.client else None,
+        )
+        await db.commit()
+        return JSONResponse(
+            status_code=202,
+            content={"success": True, "data": {"job_id": str(job_id)}, "message": "Import queued"},
+        )
+
+    from app.services.staff import import_staff_rows
+
+    success_count, errors = await import_staff_rows(db, school_id, df)
 
     return APIResponse(
         success=True,

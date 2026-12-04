@@ -359,7 +359,13 @@ async def test_broadcast_unknown_channel_marks_failed(db, school):
     )
     assert await run_one(db, "w") is True
     row = await get_job(db, jid)
-    assert row["status"] == "done" and row["result"]["status"] == "Failed"
+    # S12: corrupt payloads fail the job terminally (no pointless retries)...
+    assert row["status"] == "failed" and row["attempts"] == 1
+    # ...while still resolving the log (never stuck at Processing).
+    st = (
+        await db.execute(text("SELECT status FROM messages_log WHERE id = :i"), {"i": str(log)})
+    ).scalar()
+    assert st == "Failed"
 
 
 async def test_broadcast_end_to_end_via_worker(db, school, app_client, monkeypatch):

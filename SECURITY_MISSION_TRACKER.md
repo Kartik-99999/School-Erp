@@ -35,7 +35,8 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
 - S08+S09 crypto+docs: DONE (L1/M9 closed; 352/352 green).
 - S10 financial invariants: DONE (Money type + hypothesis + sweeps; 363/363 green).
 - S11+S13 clients: DONE (headers+binding+SDK align; FE 30/30, mobile 19/19).
-- S12+S14–S20: NOT STARTED.
+- S12 background jobs: DONE (hardened queue + 4 handlers; 376/376 green).
+- S14–S20: NOT STARTED.
 
 ## S01 differential audit — batch 1 (IN PROGRESS)
 
@@ -270,3 +271,17 @@ Kept in `SECURITY_FINDINGS.md` (sanitized: no live-exploitable detail).
   permission-strip check for the pipeline); Hermes V1 fix needs SDK 57
   (standalone migration project, deferred with rationale).
 - Push content reviewed (notice title+snippet only, no secrets).
+
+## S12 background jobs (DONE)
+- FIXED M2-S12-F1 (fanout double-send): progress tracking + validation.
+- FIXED M2-S12-Q1 (queue bounds), M2-S12-R1 (retention CLI), M2-S12-P1
+  (payslip period validation). TerminalJobError skips pointless retries.
+- New handlers: csv_import (crash-safe progress, shared sync/async row
+  fns), payslip_batch (artifact + orphan cleanup), tenant_export (inline
+  or artifact), reconcile_sweep (hourly cron). ?background=1 on both CSV
+  endpoints, export, payslip batch (sync defaults unchanged); artifact
+  download endpoint (tenant-checked, moderation-gated).
+- Ops: `worker --reconcile` (hourly) + `worker --purge 30` (daily) cron
+  lines for the deploy runbook (S15/S20); CLI smoke-tested.
+- No exactly-once claims: at-least-once + idempotent effects everywhere.
+- Suite: 376/376 green (13 new S12).

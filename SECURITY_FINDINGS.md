@@ -60,6 +60,10 @@ No live-exploitable detail, credentials, or real data ever appear here.
 | M2-S13-W1 | Web token persistence | Low | High | FIXED | Session tokens persisted in localStorage on web (XSS-readable forever). Now sessionStorage (tab lifetime); round-trip test pins never-localStorage |
 | M2-S13-N1 | Release allowed http API | Medium | High | FIXED | Release config check blocked only localhost; any http:// LAN URL passed (token interception). Now requires https:// in release; tests |
 | M2-S13-D1 | Missing expo-font peer | Medium | High | FIXED | expo-doctor: missing peer crashes production builds outside Expo Go. Installed SDK-pinned expo-font; doctor 19/22 → 21/22 |
+| M2-S12-F1 | Fanout double-send on retry | High | High | FIXED | Crash mid-broadcast re-sent to everyone (no progress tracking). Progress persisted every 25 sends + skip-on-retry; payload validated (channel allowlist, 2k cap, in-tenant log) with log-resolving terminal failures; crash-resume test |
+| M2-S12-Q1 | Unbounded queue inputs | Medium | High | FIXED | enqueue accepted any kind/attempts/payload size (queue-as-filestore, retry storms). Now: kind allowlist-shape, 1..20 attempts, 64KB payload cap (2MB for csv_import), 1..128 idempotency keys; guard tests |
+| M2-S12-R1 | Retention never ran | Low | High | FIXED | purge_old existed but was never invoked (terminal jobs accumulate forever). Worker `--purge N` CLI for cron + test |
+| M2-S12-P1 | Payslip period injection | Low | High | FIXED | month/year prompt strings flowed unvalidated into filenames + PDF text. Shared _clean_month_year (1-12/full names, 4-digit years) at endpoint + handler; tests |
 
 Status values: OPEN / FIXED (with regression test) / BLOCKED (with reason) /
 FALSE POSITIVE (with evidence) / ACCEPTED RISK (owner approval required).
