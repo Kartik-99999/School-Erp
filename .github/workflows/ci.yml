@@ -272,6 +272,11 @@ jobs:
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           min-severity: low
+          # The action floats the engine (version: latest) by default — pin
+          # it like every other scanner so audits are reproducible and a
+          # compromised release can't ride in silently (F8, same class as
+          # the trivy engine default).
+          version: v1.33.1
       - name: Bandit (Python SAST, medium+)
         run: |
           pip install --quiet "bandit==1.9.4"
