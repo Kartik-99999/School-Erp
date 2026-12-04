@@ -22,7 +22,7 @@
     "@radix-ui/react-slot": "^1.0.2",
     "@radix-ui/react-toast": "^1.1.5",
     "@react-three/fiber": "^8.18.0",
-    "@react-three/postprocessing": "^2.19.1",
+    "@react-three/postprocessing": "^3.2.2",
     "@tanstack/react-table": "^8.13.2",
     "axios": "^1.6.8",
     "class-variance-authority": "^0.7.0",
