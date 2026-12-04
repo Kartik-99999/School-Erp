@@ -22,6 +22,25 @@ outside production (production raises — run the re-encrypt migration).
 Decryption failures fail closed: anything that looks like ciphertext but
 decrypts with neither key raises instead of returning garbage, and legacy
 plaintext in production raises instead of leaking silently.
+
+Binding boundary (F4 — read precisely, the names matter):
+  * COLUMN-bound: every BoundEncryptedString value authenticates its
+    ``table.column``. Moving ciphertext to a different column (same table
+    or another) is rejected on read. This is what "transplant resistance"
+    means here, and it is test-pinned.
+  * NOT row-bound: the same ciphertext moved to another ROW of the same
+    column reads fine. TypeDecorator bind/result hooks see only the value,
+    never the row identity, so row binding would need a service-layer
+    restructure (and an AEAD with associated data — Fernet has none).
+  * NOT tenant-bound as a crypto property: cross-tenant separation rests
+    on fail-closed RLS + role separation, verified at startup.
+Neither gap is required closed by the threat model: exploiting either needs
+arbitrary database WRITE (bypassing RLS or as owner), and such an attacker
+already has strictly more powerful direct paths (SELECT anything, disable
+2FA flags, escalate roles, mint rows). Application-layer writes always
+re-encrypt through this type, so no API can plant raw ciphertext; raw-SQL
+writers can read directly and gain nothing from a swap. If the model ever
+grows a writer-who-cannot-read, revisit row binding then.
 """
 
 import re

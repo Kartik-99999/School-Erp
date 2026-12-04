@@ -51,6 +51,20 @@ def test_transplant_rejected(monkeypatch):
         raise AssertionError("transplanted ciphertext must be rejected")
 
 
+def test_same_column_row_move_reads_documented_boundary(monkeypatch):
+    """F4 boundary pin: binding is COLUMN-level, not row-level. The same
+    ciphertext read through the same column (as a row-swap would present
+    it) decrypts fine — the type cannot see row identity. This is the
+    deliberate, documented residual (see crypto.py): closing it needs a
+    writer-who-cannot-read threat model we do not have. If this test ever
+    fails, the boundary moved — update the docstring rationale with it."""
+    _keys(monkeypatch)
+    col = BoundEncryptedString("students.aadhaar_no")
+    stored = col.process_bind_param("123456789012", None)
+    same_column_elsewhere = BoundEncryptedString("students.aadhaar_no")
+    assert same_column_elsewhere.process_result_value(stored, None) == "123456789012"
+
+
 def test_classify_transplant_and_binding_upgrade(monkeypatch):
     _keys(monkeypatch)
     k = settings.PII_ENCRYPTION_KEY.split(":", 1)[1]
