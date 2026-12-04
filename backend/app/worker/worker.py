@@ -58,7 +58,13 @@ async def run_loop(
 ) -> int:
     """Main loop. Returns the number of jobs processed. idle_exit returns on
     the first empty poll (for --once smoke runs, which must not hang)."""
-    engine = create_async_engine(settings.async_database_uri)
+    # Same PgBouncer rule as app/db/session.py: under transaction pooling,
+    # asyncpg's prepared-statement cache must be off (deploy sets
+    # DB_PGBOUNCER=true and routes the worker through pgbouncer).
+    connect_args: dict = {}
+    if settings.DB_PGBOUNCER:
+        connect_args["statement_cache_size"] = 0
+    engine = create_async_engine(settings.async_database_uri, connect_args=connect_args)
     Session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
     processed = 0
     try:

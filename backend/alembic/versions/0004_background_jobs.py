@@ -4,9 +4,9 @@ Revision ID: 0004_background_jobs
 Revises: 0003_billed_once
 Create Date: 2026-12-04
 
-Creates ``public.background_jobs`` — a Postgres-backed durable queue (the
-repo has no Redis/compose infra, so PG SKIP LOCKED fits the existing stack
-with zero new services). Columns:
+Creates ``public.background_jobs`` — a Postgres-backed durable queue (PG
+SKIP LOCKED fits the existing stack with zero new services, and works
+uniformly in dev/CI/deploy, unlike the deploy-only Redis). Columns:
 
 - school_id: tenant scope (also makes enable_rls.py auto-cover the table
   with the strict tenant_isolation policy on re-run below).

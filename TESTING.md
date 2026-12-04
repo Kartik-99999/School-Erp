@@ -4,13 +4,17 @@ Every change to behaviour should ship with a test that would fail if that behavi
 
 ## Backend (FastAPI)
 
-- Framework: pytest (218 tests; see `backend/tests/`). Most tests are DB-backed
+- Framework: pytest (254 tests; see `backend/tests/`). Most tests are DB-backed
   integration tests and skip cleanly when Postgres is unreachable; CI always
   runs them against a real `postgres:15` service.
 - Run: `cd backend && PYTHONPATH=. ./venv/bin/python -m pytest`
 - Coverage (greenlet-aware config in `pyproject.toml`, required because the
   async engine hops greenlets): append `--cov=app --cov-report=term-missing`.
-  All 9 critical auth/payment modules hold ≥85%.
+  All 9 critical auth/payment modules hold ≥85%, as does the worker queue
+  (`app/worker`, 99% — see `tests/test_background_jobs.py`).
+- Background worker: run `cd backend && PYTHONPATH=. ./venv/bin/python
+  -m app.worker.worker --once` to smoke-test job processing against the
+  local DB (exits after one job, or immediately when idle).
 - Conventions: one fixture per file builds its own school + users and deletes
   them in teardown; Razorpay is fully mocked (no production payments possible);
   never print secrets or real PII in tests.

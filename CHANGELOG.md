@@ -24,6 +24,16 @@ This is an internally-versioned product; dates use `YYYY-MM-DD`.
   correlation across logs and audit trail (22 event types).
 - Automated dependency scanning (pip-audit gating, npm audit advisory) and
   Dependabot; branch protection on `main` (green CI + 1 approval).
+- **Background jobs queue** (Postgres-backed, zero new services) with a worker
+  daemon (`python -m app.worker.worker`, also in `deploy/docker-compose.yml`),
+  idempotent enqueue, bounded retries, and tenant-scoped `GET /jobs`
+  monitoring; broadcast messaging migrated onto it.
+- **Domain service modules** for all 8 backend areas (payments, admissions,
+  students, exams, attendance, academic years, communications, payroll);
+  endpoint files are thin HTTP layers with unchanged behavior.
+- Extended perf probes (attendance, report PDF, CSV import, multi-tenant
+  search with a live isolation assertion) and a batched monthly-register
+  fetch; repeatable via `backend/perf_probe.py`.
 
 ### Changed
 - Production deployment moved to **AWS EC2** (Docker Compose: Caddy · Next.js ·
@@ -52,6 +62,13 @@ This is an internally-versioned product; dates use `YYYY-MM-DD`.
   records.
 - Concurrent payment settlement race (advisory lock + unique receipt index);
   duplicate webhooks now settle exactly once.
+- Broadcast `MessageLog` rows no longer stick at `Processing`: the worker
+  resolves them to Sent / Partial / Failed; identical double-submits send
+  once (content-hash idempotency).
+- Mobile deep links (`erpcore{school}://…`) with push-tap navigation and
+  typed navigation param lists; offline banner + connectivity handling.
+- Landing hero degrades to a branded still when WebGL is unavailable or the
+  context is lost; removed the unused `@react-three/drei` dependency tree.
 - Silent plaintext PII fallback removed in production; malformed-password-hash
   crash on unknown-user login fixed.
 
