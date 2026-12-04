@@ -262,31 +262,34 @@ async def build_monthly_register(
     start_date = date(year, month, 1)
     end_date = date(year, month, num_days)
 
-    student_data = []
-    for st in students:
-        att_records = (
-            (
-                await db.execute(
-                    select(AttendanceStudent).filter(
-                        AttendanceStudent.student_id == st.id,
-                        AttendanceStudent.date >= start_date,
-                        AttendanceStudent.date <= end_date,
-                    )
+    # One batched query for the whole class-month (was: one query per student).
+    all_records = (
+        (
+            await db.execute(
+                select(AttendanceStudent).filter(
+                    AttendanceStudent.student_id.in_([st.id for st in students]),
+                    AttendanceStudent.date >= start_date,
+                    AttendanceStudent.date <= end_date,
                 )
             )
-            .scalars()
-            .all()
         )
+        .scalars()
+        .all()
+        if students
+        else []
+    )
+    by_student: dict = {}
+    for r in all_records:
+        by_student.setdefault(r.student_id, {})[r.date.day] = r.status
 
-        att_map = {r.date.day: r.status for r in att_records}
-
-        student_data.append(
-            {
-                "name": f"{st.first_name} {st.last_name}",
-                "adm_no": st.admission_number,
-                "attendance": att_map,
-            }
-        )
+    student_data = [
+        {
+            "name": f"{st.first_name} {st.last_name}",
+            "adm_no": st.admission_number,
+            "attendance": by_student.get(st.id, {}),
+        }
+        for st in students
+    ]
 
     context = {
         "class_name": cls.name,

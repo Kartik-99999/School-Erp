@@ -915,6 +915,34 @@ async def test_attendance_bulk_contract(tenant, app_client):
     ).status_code == 422
 
 
+async def test_monthly_register_pdf(tenant, app_client):
+    """G19: the monthly register renders a real PDF for a marked class-month
+    (covers the batched per-class attendance fetch)."""
+    ah = await _auth(app_client, tenant, "School Admin")
+    th = await _auth(app_client, tenant, "Teacher")
+    cls, sec, c1 = tenant["cls"], tenant["sec"], tenant["child1"]
+    today = date.today()
+    iso = today.isoformat()
+    mark = {
+        "class_id": cls,
+        "section_id": sec,
+        "date": iso,
+        "attendance_records": [{"student_id": c1, "date": iso, "status": "Present"}],
+    }
+    assert (
+        await app_client.post(f"{API}/attendance/students/bulk", headers=th, json=mark)
+    ).status_code == 200
+    r = await app_client.get(
+        f"{API}/attendance/students/register/pdf",
+        headers=ah,
+        params={"class_id": cls, "section_id": sec, "month": today.month, "year": today.year},
+    )
+    assert r.status_code == 200, r.text[:200]
+    assert r.headers["content-type"] == "application/pdf"
+    assert "attendance_register_" in r.headers["content-disposition"]
+    assert r.content[:4] == b"%PDF" and len(r.content) > 1000
+
+
 async def test_student_report_card_contract(tenant, app_client):
     """P0#2: the web student page now reads the portal JSON route (Student-allowed) with the keys
     it renders, instead of the staff PDF route (correctly 403 for students)."""
