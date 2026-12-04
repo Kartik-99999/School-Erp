@@ -5,7 +5,17 @@ from datetime import date
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -167,8 +177,8 @@ async def read_staff(
     token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
     department: Optional[str] = None,
     role: Optional[str] = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
 ) -> Any:
     query = select(crud_staff.model).filter(crud_staff.model.school_id == UUID(school_id))
     if department:

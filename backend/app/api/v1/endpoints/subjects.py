@@ -1,6 +1,6 @@
 from typing import Any, List
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
@@ -15,8 +15,8 @@ router = APIRouter()
 async def read_subjects(
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
 ) -> Any:
     subjects = await crud_subject.get_multi(db, skip=skip, limit=limit, school_id=school_id)
     return APIResponse(success=True, data=subjects)

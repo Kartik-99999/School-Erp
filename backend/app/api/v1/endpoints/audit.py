@@ -23,7 +23,7 @@ async def list_audit_logs(
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_current_tenant_id),
     action: Optional[str] = None,
-    skip: int = 0,
+    skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
 ):
     """Tenant-scoped, paginated audit trail (newest first). School Admin / Super Admin only."""

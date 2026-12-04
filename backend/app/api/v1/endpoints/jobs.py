@@ -1,7 +1,7 @@
 from typing import Any, List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
@@ -31,7 +31,7 @@ async def get_job_stats(
     dependencies=[Depends(deps.require_roles(["School Admin", "Super Admin"]))],
 )
 async def list_jobs(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(deps.set_tenant_context),
     school_id: str = Depends(deps.get_user_school_id),
 ) -> Any:

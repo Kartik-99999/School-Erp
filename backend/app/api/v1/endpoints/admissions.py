@@ -1,7 +1,7 @@
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
@@ -36,8 +36,8 @@ async def create_public_enquiry(
 )
 async def read_enquiries(
     db: AsyncSession = Depends(deps.set_tenant_context),
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
     stage: Optional[str] = None,
     current_user: User = Depends(deps.get_current_active_user),
     school_id: str = Depends(deps.get_user_school_id),

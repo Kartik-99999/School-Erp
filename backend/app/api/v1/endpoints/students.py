@@ -7,7 +7,17 @@ from typing import Any, List, Optional
 from uuid import UUID
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import asc, desc, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,8 +74,8 @@ async def read_students(
     section_id: Optional[UUID] = None,
     academic_year_id: Optional[UUID] = None,
     status: Optional[str] = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
 ) -> Any:
     query = select(Student).filter(Student.school_id == UUID(school_id))
 
@@ -109,8 +119,8 @@ async def read_students_paged(
     status: Optional[str] = None,
     sort_by: str = "name",
     sort_dir: str = "asc",
-    skip: int = 0,
-    limit: int = 25,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=200),
 ) -> Any:
     """Server-side paginated/searchable/sortable student list. Returns the page
     plus the total count so the client can render pagination without fetching all
