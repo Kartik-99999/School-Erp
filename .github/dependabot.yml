@@ -6,12 +6,28 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, frontend]
+    ignore:
+      # v3 needs React 19 + @react-three/fiber v9 (we ship React 18 +
+      # fiber v8); a solo major bump breaks the build. Revisit when the
+      # React 19 migration is scheduled (S03, PR #24).
+      - dependency-name: "@react-three/postprocessing"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /mobile
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, mobile]
+    ignore:
+      # Expo SDK-bound packages must move as one matrix-checked unit —
+      # single-package SDK jumps (e.g. 56→58) break native builds. SDK
+      # upgrades are deliberate manual efforts, never bot PRs (S03).
+      - dependency-name: "expo"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@expo/*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directory: /backend
     schedule:
