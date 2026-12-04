@@ -11,6 +11,7 @@ from app.api import deps
 from app.core.limiter import limiter
 from app.crud.crud_audit import record_audit
 from app.crud.crud_staff import crud_attendance_staff, crud_staff, crud_staff_document
+from app.models.staff import Staff
 from app.schemas.base import APIResponse
 from app.schemas.staff import (
     AttendanceBulkMark,
@@ -112,6 +113,26 @@ async def bulk_import_staff(
         data=BulkImportResult(success_count=success_count, failed_count=len(errors), errors=errors),
         message="Bulk import processed",
     )
+
+
+@router.get("/me", response_model=APIResponse[StaffResponse])
+async def get_my_staff_profile(
+    db: AsyncSession = Depends(deps.set_tenant_context),
+    school_id: str = Depends(deps.get_current_tenant_id),
+    token_data: deps.TokenData = Depends(deps.get_current_user_token_data),
+) -> Any:
+    """The caller's own staff record (for teacher self-service pages).
+    Defined before /{id} so 'me' is never captured as an id."""
+    staff_res = await db.execute(
+        select(Staff).filter(
+            Staff.school_id == UUID(school_id),
+            Staff.user_id == UUID(token_data.user_id),
+        )
+    )
+    staff = staff_res.scalars().first()
+    if not staff:
+        raise HTTPException(status_code=404, detail="Staff profile not found for this user")
+    return APIResponse(success=True, data=staff)
 
 
 @router.get(

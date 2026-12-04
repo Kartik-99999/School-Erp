@@ -371,6 +371,17 @@ async def test_staff_directory_gated_and_trimmed(scope, ac):
     ).status_code == 403
 
 
+async def test_staff_me_returns_own_record(scope, ac):
+    H = scope["H"]
+    me = (await ac.get(f"{API}/staff/me", headers=H["teacher"])).json()["data"]
+    assert me["employee_id"].startswith("EMP-") and me["first_name"] == "Tea"
+    # Own record is untrimmed (unlike the directory view of others).
+    assert me["bank_account_no"] == "ACC123"
+    # No staff row -> 404, never another tenant's row.
+    assert (await ac.get(f"{API}/staff/me", headers=H["s1"])).status_code == 404
+    assert (await ac.get(f"{API}/staff/me", headers=H["badm"])).status_code == 404
+
+
 async def test_attendance_views_staff_only(scope, ac):
     H = scope["H"]
     today = date.today().isoformat()
