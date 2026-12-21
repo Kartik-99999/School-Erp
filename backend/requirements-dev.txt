@@ -3,7 +3,7 @@
 #   pip install -r requirements.txt -r requirements-dev.in && pip freeze
 # then replace this file's pins (keep this header).
 anyio==4.16.0
-black==26.10.1
+black==26.12.0
 boolean-py==5.0
 cachecontrol[filecache]==0.15.0
 certifi==2026.11.20
