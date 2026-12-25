@@ -59,7 +59,7 @@ python-dotenv==1.2.4
 python-multipart==0.0.34
 pyyaml==6.0.4
 razorpay==2.0.1
-redis==8.2.0
+redis==8.2.1
 requests==2.34.2
 six==1.17.0
 slowapi==0.1.10
